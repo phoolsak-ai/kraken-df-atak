@@ -1,0 +1,101 @@
+# KrakenSDR 3-Station VHF/UHF Direction Finding & ATAK Fusion System
+
+ระบบดักรับและคำนวณหาพิกัดแหล่งกำเนิดสัญญาณวิทยุย่าน **VHF (136–174 MHz)** และ **UHF (400–470 MHz)** แบบกระจาย **3 สถานี** โดยใช้ **KrakenSDR** เชื่อมต่อกันเข้าสู่เซิร์ฟเวอร์กลาง และส่งผลเป้าหมาย เส้นมุมทิศ (LOB) และวงรีความคลาดเคลื่อน (95% Error Ellipse) แสดงผลแบบเรียลไทม์ใน **ATAK / WinTAK / TAK Server**
+
+---
+
+## สถาปัตยกรรมระบบ (Architecture)
+
+```
+┌─────────────────────────┐   ┌─────────────────────────┐   ┌─────────────────────────┐
+│ Station 1 (Fixed/Mobile)│   │ Station 2 (Fixed/Mobile)│   │ Station 3 (Fixed/Mobile)│
+│ KrakenSDR + krakensdr_doa│   │ KrakenSDR + krakensdr_doa│   │ KrakenSDR + krakensdr_doa│
+│ + Edge Agent (WS/GPS)   │   │ + Edge Agent (WS/GPS)   │   │ + Edge Agent (WS/GPS)   │
+└───────────┬─────────────┘   └───────────┬─────────────┘   └───────────┬─────────────┘
+            │       LAN / 4G-5G / WireGuard / Tailscale (WebSocket)     │
+            └─────────────────────────────┼─────────────────────────────┘
+                                          ▼
+                   ┌──────────────────────────────────────────────┐
+                   │        Central Fusion Server (FastAPI)       │
+                   │  • Stansfield WLS + Nonlinear Angular MLE    │
+                   │  • 3-Station Outlier Rejection (Multipath)   │
+                   │  • 95% Error Ellipse, CEP & GDOP             │
+                   │  • Sync VHF/UHF Frequency & UCA Spacing      │
+                   │  • Tactical Web Dashboard + SQLite/GeoJSON   │
+                   └──────────────────────┬───────────────────────┘
+                                          │ Cursor on Target (CoT 2.0 XML)
+                   ┌──────────────────────┼───────────────────────┐
+                   ▼                      ▼                       ▼
+         UDP Multicast (Mesh)     UDP Unicast (Direct)    TAK Server (TCP/TLS)
+         239.2.3.1:6969           ATAK Tablet IP:4242     OpenTAK / FreeTAK / Official
+```
+
+---
+
+## การติดตั้งและเริ่มต้นใช้งาน (Quick Start)
+
+### 1. ติดตั้งบนเครื่องเซิร์ฟเวอร์กลาง (Central Server)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# รันเซิร์ฟเวอร์กลางพร้อม Web Dashboard ที่พอร์ต 8080
+uvicorn kraken_df.server.app:app --host 0.0.0.0 --port 8080
+```
+
+เปิดเบราว์เซอร์ไปที่ `http://<SERVER_IP>:8080`
+- สามารถกด **Start 3-Station Sim** เพื่อทดสอบการตัดพิกัด 3 สถานี (2 Fixed + 1 Mobile) และดูแพ็กเก็ต **ATAK CoT XML** ได้ทันทีโดยไม่ต้องต่อฮาร์ดแวร์จริง
+- คลิกบนแผนที่ขณะรัน Simulator เพื่อย้ายตำแหน่งเครื่องส่งจำลองและทดสอบทั้งย่าน VHF (145 MHz) / UHF (433.92 MHz) และการตัดสัญญาณสะท้อน (Multipath)
+
+### 2. ติดตั้งบนสถานี KrakenSDR ทั้ง 3 จุด (Raspberry Pi / Orange Pi / Mini PC)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-edge.txt
+
+cp config/station.example.yaml station.yaml
+# แก้ไข station_id, callsign, mode (fixed/mobile), พิกัด และ IP ของเซิร์ฟเวอร์กลาง
+python -m kraken_df.edge.agent --config station.yaml
+```
+
+---
+
+## ข้อควรรู้ด้านสายอากาศย่าน VHF & UHF (UCA Spacing)
+
+KrakenSDR ใช้สายอากาศแบบวงกลม 5 ต้น (**Uniform Circular Array - UCA**) ซึ่งระยะห่างระหว่างเสาที่เหมาะสมคือประมาณ `0.30λ – 0.45λ` (ต้องไม่เกิน `0.5λ` เพื่อหลีกเลี่ยง Spatial Aliasing):
+
+| ย่านความถี่ | ความถี่ตัวอย่าง | ความยาวคลื่น (λ) | ระยะห่างระหว่างเสา UCA แนะนำ (~0.38λ) |
+| :--- | :---: | :---: | :---: |
+| **VHF** | 145.000 MHz | 2.07 m | ~0.78 m |
+| **VHF High** | 168.275 MHz | 1.78 m | ~0.68 m |
+| **UHF** | 433.920 MHz | 0.69 m | ~0.26 m |
+| **UHF Tactical** | 462.5625 MHz | 0.65 m | ~0.24 m |
+
+> **เคล็ดลับ:** เมื่อสั่งเปลี่ยนความถี่ผ่านปุ่ม **Sync 3 Stations** บน Web Dashboard ระบบจะคำนวณและส่งค่า `ant_spacing_meters` ไปอัปเดต `_share/settings.json` ของ `krakensdr_doa` ทั้ง 3 สถานีให้อัตโนมัติ
+
+---
+
+## การเชื่อมต่อเข้า ATAK
+
+รองรับ 3 ช่องทางพร้อมกัน (ตั้งค่าได้ใน `config/server.example.yaml` หรือปรับแบบเรียลไทม์บนแท็บ **ATAK CoT**):
+
+1. **UDP Multicast (`239.2.3.1:6969`)**: สำหรับวง LAN/WiFi/VPN เดียวกัน เครื่อง ATAK จะเห็นสถานี เส้น LOB เป้าหมาย และวงรี 95% ทันทีโดยไม่ต้องมี TAK Server
+2. **UDP Unicast (`<ATAK_IP>:4242`)**: ส่งตรงไปยังเครื่อง ATAK ผ่าน VPN (WireGuard/Tailscale) กรณีเครือข่ายไม่รองรับ Multicast
+3. **TAK Server (TCP / mTLS)**: เชื่อมต่อ OpenTAKServer, FreeTAKServer หรือ Official TAK Server พร้อมรองรับ Client Certificate (`ca.pem`, `client.pem`, `client.key`)
+
+### รายการ CoT ที่ส่งเข้า ATAK
+- **สถานี DF ทั้ง 3 จุด** (`a-f-G-E-S`): แสดงตำแหน่ง ทิศทางเสา ความถี่ และค่ากำลังสัญญาณล่าสุด
+- **เส้นมุมทิศ LOB** (`u-d-f`): ลากเส้นจากแต่ละสถานีตามมุมทิศจริง (สีเปลี่ยนตาม Confidence)
+- **เป้าหมายที่ตัดพิกัดได้** (`a-u-G-E-S` หรือ `a-h-G-E-S`): แสดงพิกัด พร้อมค่า `ce` (Circular Error) และรายละเอียดความถี่/GDOP ใน Remarks
+- **วงรีความคลาดเคลื่อน 95%** (`u-d-f` Polygon): แสดงขอบเขตพื้นที่น่าจะเป็นของแหล่งกำเนิดคลื่น (หายไปอัตโนมัติเมื่อพ้นเวลา Stale)
+
+---
+
+## รันชุดทดสอบ (Tests)
+
+```bash
+pytest -v
+```

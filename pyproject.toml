@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kraken-df-atak"
+version = "0.1.0"
+description = "3-Station Distributed KrakenSDR VHF/UHF Direction Finding & ATAK CoT Fusion System"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["kraken_df*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"

@@ -1,0 +1,220 @@
+"""Realistic 3-station VHF/UHF KrakenSDR simulator (Fixed + Mobile stations, moving emitters, multipath)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+import math
+import random
+from typing import Awaitable, Callable, Optional
+
+from pydantic import BaseModel, Field
+
+from kraken_df.fusion.geo import destination_point, haversine_m, initial_bearing_deg, wrap_angle_360
+from kraken_df.models import BearingReport, StationMode, recommended_uca_spacing_m
+
+
+class SimStation(BaseModel):
+    station_id: str
+    callsign: str
+    mode: StationMode = StationMode.FIXED
+    lat: float
+    lon: float
+    heading_deg: float = 0.0
+    speed_mps: float = 0.0
+    orbit_center_lat: Optional[float] = None
+    orbit_center_lon: Optional[float] = None
+    orbit_radius_m: float = 0.0
+    orbit_angle_deg: float = 0.0
+
+
+class SimEmitter(BaseModel):
+    emitter_id: str = "SIM-TX-1"
+    label: str = "VHF Handheld"
+    freq_mhz: float = 145.000
+    lat: float = 13.7563
+    lon: float = 100.5018
+    tx_power_dbm: float = 37.0
+    moving: bool = False
+    speed_mps: float = 8.0
+    course_deg: float = 65.0
+    noise_sigma_deg: float = Field(default=2.2, ge=0.0, le=20.0)
+    multipath_station_id: Optional[str] = None
+    multipath_bias_deg: float = 35.0
+
+
+class RFSimulator:
+    """Generates live 3-station KrakenSDR BearingReports directly into the fusion pipeline."""
+
+    def __init__(self, on_bearing: Callable[[BearingReport], Awaitable[None]]) -> None:
+        self._on_bearing = on_bearing
+        self.running: bool = False
+        self.tick_sec: float = 1.0
+        self.tuned_freq_mhz: float = 145.000
+        self.ant_spacing_m: float = recommended_uca_spacing_m(145.000)
+        self._task: Optional[asyncio.Task[None]] = None
+
+        # Default 3-station triangle around Bangkok (2 Fixed + 1 Mobile patrol vehicle)
+        self.stations: list[SimStation] = [
+            SimStation(
+                station_id="kraken-1",
+                callsign="DF-ALPHA",
+                mode=StationMode.FIXED,
+                lat=13.8150,
+                lon=100.4600,
+                heading_deg=0.0,
+            ),
+            SimStation(
+                station_id="kraken-2",
+                callsign="DF-BRAVO",
+                mode=StationMode.FIXED,
+                lat=13.8050,
+                lon=100.5850,
+                heading_deg=0.0,
+            ),
+            SimStation(
+                station_id="kraken-3",
+                callsign="DF-CHARLIE-MOB",
+                mode=StationMode.MOBILE,
+                lat=13.6950,
+                lon=100.5150,
+                heading_deg=90.0,
+                speed_mps=11.0,
+                orbit_center_lat=13.6950,
+                orbit_center_lon=100.5150,
+                orbit_radius_m=900.0,
+                orbit_angle_deg=0.0,
+            ),
+        ]
+
+        self.emitter = SimEmitter(
+            emitter_id="SIM-TX-1",
+            label="VHF Target (145.000 MHz)",
+            freq_mhz=145.000,
+            lat=13.7580,
+            lon=100.5180,
+            moving=False,
+            noise_sigma_deg=2.0,
+        )
+
+    def set_tuned_frequency(self, freq_mhz: float, ant_spacing_m: Optional[float] = None) -> None:
+        self.tuned_freq_mhz = freq_mhz
+        self.ant_spacing_m = ant_spacing_m or recommended_uca_spacing_m(freq_mhz)
+        # Keep simulated emitter synced so operator immediately sees VHF or UHF target
+        self.emitter.freq_mhz = freq_mhz
+        band = "VHF" if freq_mhz < 300.0 else "UHF"
+        self.emitter.label = f"{band} Target ({freq_mhz:.3f} MHz)"
+
+    def update_emitter(self, emitter: SimEmitter) -> None:
+        self.emitter = emitter
+        self.tuned_freq_mhz = emitter.freq_mhz
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self.running = True
+        self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        self.running = False
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    def _step_kinematics(self, dt: float) -> None:
+        # Move mobile station(s) along a smooth patrol loop
+        for st in self.stations:
+            if st.mode == StationMode.MOBILE and st.orbit_radius_m > 0 and st.orbit_center_lat is not None:
+                angular_speed_deg = math.degrees(st.speed_mps / st.orbit_radius_m)
+                st.orbit_angle_deg = (st.orbit_angle_deg + angular_speed_deg * dt) % 360.0
+                new_lat, new_lon = destination_point(
+                    st.orbit_center_lat,
+                    st.orbit_center_lon,
+                    st.orbit_angle_deg,
+                    st.orbit_radius_m,
+                )
+                st.heading_deg = (st.orbit_angle_deg + 90.0) % 360.0
+                st.lat, st.lon = round(new_lat, 6), round(new_lon, 6)
+
+        # Optionally move emitter
+        if self.emitter.moving and self.emitter.speed_mps > 0:
+            new_lat, new_lon = destination_point(
+                self.emitter.lat,
+                self.emitter.lon,
+                self.emitter.course_deg,
+                self.emitter.speed_mps * dt,
+            )
+            self.emitter.lat = round(new_lat, 6)
+            self.emitter.lon = round(new_lon, 6)
+            # Gentle meandering turn
+            self.emitter.course_deg = (self.emitter.course_deg + 4.0 * dt) % 360.0
+
+    async def step_once(self) -> list[BearingReport]:
+        """Generate one synchronized batch of 3 station bearings and emit them."""
+        self._step_kinematics(self.tick_sec)
+        now = datetime.now(timezone.utc)
+        reports: list[BearingReport] = []
+
+        for st in self.stations:
+            true_az = initial_bearing_deg(st.lat, st.lon, self.emitter.lat, self.emitter.lon)
+            dist_m = max(haversine_m(st.lat, st.lon, self.emitter.lat, self.emitter.lon), 50.0)
+
+            # Simple free-space-inspired received power estimate
+            fspl_db = 20.0 * math.log10(dist_m / 1000.0) + 20.0 * math.log10(self.emitter.freq_mhz) + 32.44
+            rx_power_db = max(-92.0, min(-12.0, self.emitter.tx_power_dbm - fspl_db + 28.0 + random.gauss(0, 1.2)))
+
+            # Bearing noise + optional simulated multipath on one station
+            noise = random.gauss(0.0, self.emitter.noise_sigma_deg)
+            bias = 0.0
+            confidence = max(1.8, min(14.0, 11.0 - (dist_m / 6000.0) + random.gauss(0, 0.8)))
+            if self.emitter.multipath_station_id == st.station_id:
+                bias = self.emitter.multipath_bias_deg
+                confidence = max(1.8, confidence * 0.45)
+
+            measured_true = wrap_angle_360(true_az + noise + bias)
+            doa_rel = wrap_angle_360(measured_true - st.heading_deg)
+
+            rep = BearingReport(
+                station_id=st.station_id,
+                callsign=st.callsign,
+                timestamp=now,
+                mode=st.mode,
+                lat=st.lat,
+                lon=st.lon,
+                alt_m=15.0,
+                heading_deg=round(st.heading_deg, 1),
+                speed_mps=st.speed_mps if st.mode == StationMode.MOBILE else 0.0,
+                freq_mhz=round(self.emitter.freq_mhz, 4),
+                doa_relative_deg=round(doa_rel, 2),
+                true_bearing_deg=round(measured_true, 2),
+                confidence=round(confidence, 2),
+                power_db=round(rx_power_db, 1),
+                ant_spacing_m=self.ant_spacing_m,
+            )
+            reports.append(rep)
+            await self._on_bearing(rep)
+
+        return reports
+
+    async def _loop(self) -> None:
+        while self.running:
+            try:
+                await self.step_once()
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                pass
+            await asyncio.sleep(self.tick_sec)
+
+    def state_dict(self) -> dict:
+        return {
+            "running": self.running,
+            "tuned_freq_mhz": self.tuned_freq_mhz,
+            "ant_spacing_m": self.ant_spacing_m,
+            "emitter": self.emitter.model_dump(),
+            "stations": [s.model_dump() for s in self.stations],
+        }

@@ -1,0 +1,15 @@
+[Unit]
+Description=KrakenSDR Edge DF Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=krakenrf
+WorkingDirectory=/opt/kraken-df-atak
+ExecStart=/opt/kraken-df-atak/.venv/bin/python -m kraken_df.edge.agent --config /etc/kraken-df/station.yaml
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

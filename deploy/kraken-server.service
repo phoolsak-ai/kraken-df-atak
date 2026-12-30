@@ -1,0 +1,16 @@
+[Unit]
+Description=KrakenSDR 3-Station Central Fusion & ATAK Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/kraken-df-atak
+Environment=KRAKEN_DF_CONFIG=/etc/kraken-df/server.yaml
+ExecStart=/opt/kraken-df-atak/.venv/bin/uvicorn kraken_df.server.app:app --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

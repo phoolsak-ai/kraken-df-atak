@@ -1,0 +1,39 @@
+# KrakenSDR Station Edge Agent Configuration
+# Copy to station.yaml on each Raspberry Pi / Orange Pi / Mini PC node
+
+station_id: "kraken-1"
+callsign: "DF-ALPHA"
+
+# Mode: "fixed" or "mobile"
+mode: "fixed"
+
+# Used in "fixed" mode (or as fallback if GPS lock is lost in mobile mode)
+fixed_lat: 13.7900
+fixed_lon: 100.4600
+fixed_alt_m: 15.0
+fixed_heading_deg: 0.0        # Antenna 0-degree reference orientation (True North = 0)
+
+# Calibration offsets
+cal_offset_deg: 0.0           # Fine calibration offset measured with known reference transmitter
+magnetic_declination_deg: -0.5
+
+# Mobile GPS / Heading source (used when mode == "mobile")
+# Options: "kraken" (reads GPS/heading from krakensdr_doa output), "gpsd" (connects to local gpsd TCP 2947)
+gps_source: "kraken"
+gpsd_host: "127.0.0.1"
+gpsd_port: 2947
+
+# Local krakensdr_doa endpoints
+kraken_doa_url: "http://127.0.0.1:8081/DOA_value.html"
+kraken_settings_path: "/home/krakenrf/krakensdr_doa/krakensdr_doa/_share/settings.json"
+kraken_remote_api_url: "http://127.0.0.1:8080/api"  # Optional KrakenSDR web control API
+
+# Central Fusion Server connection (LAN / WireGuard / Tailscale)
+server_ws_url: "ws://100.64.0.1:8080/ws/station/kraken-1"
+server_http_url: "http://100.64.0.1:8080/api/v1/bearings"
+
+# Polling & filtering
+poll_interval_sec: 0.5
+min_confidence: 1.0
+min_power_db: -95.0
+invert_doa: false             # Set true if your krakensdr_doa outputs counter-clockwise DoA

@@ -1,0 +1,53 @@
+# KrakenSDR 3-Station Central Fusion Server Configuration
+host: "0.0.0.0"
+port: 8080
+db_path: "data/kraken_df.db"
+
+fusion:
+  window_sec: 3.0            # Time window to match bearings across the 3 stations
+  freq_tolerance_mhz: 0.05   # Max frequency offset (50 kHz) to fuse as the same emitter
+  min_stations: 2            # 2 allows fallback if 1 station drops; 3 requires all 3 stations
+  min_confidence: 1.5        # Minimum KrakenSDR MUSIC confidence
+  min_power_db: -95.0        # Minimum signal power threshold
+  max_residual_deg: 18.0     # Outlier rejection threshold when >= 3 stations report
+  max_range_km: 100.0        # Reject absurdly distant intersections
+  smoothing_alpha: 0.35      # Track EMA smoothing (0.1 = very smooth, 1.0 = raw)
+  confirm_hits: 2            # Consecutive fixes before publishing target to ATAK
+  track_stale_sec: 20.0
+  track_drop_sec: 90.0
+  cluster_radius_km: 5.0
+
+atak:
+  enabled: true
+
+  # 1. Direct ATAK local network / VPN multicast
+  udp_multicast_enabled: true
+  udp_multicast_group: "239.2.3.1"
+  udp_multicast_port: 6969
+  udp_multicast_ttl: 2
+
+  # 2. Direct UDP unicast to specific ATAK tablets/phones
+  udp_unicast_enabled: false
+  udp_unicast_targets:
+    - "192.168.1.50:4242"
+
+  # 3. TAK Server (OpenTAKServer / FreeTAKServer / Official TAK Server)
+  tak_server_enabled: false
+  tak_server_host: "tak.example.local"
+  tak_server_port: 8089
+  tak_server_use_tls: true
+  tak_server_ca_cert: "/etc/kraken-df/certs/ca.pem"
+  tak_server_client_cert: "/etc/kraken-df/certs/client.pem"
+  tak_server_client_key: "/etc/kraken-df/certs/client.key"
+  tak_server_verify_hostname: false
+
+  # Display options in ATAK
+  publish_stations: true
+  publish_lobs: true
+  publish_error_ellipse: true
+  lob_length_km: 25.0
+  target_cot_type: "a-u-G-E-S"   # Unknown Ground Emitter (change to a-h-G-E-S for Hostile)
+  station_cot_type: "a-f-G-E-S"  # Friendly Ground DF Sensor
+  target_stale_sec: 45
+  station_stale_sec: 60
+  min_publish_interval_sec: 1.0

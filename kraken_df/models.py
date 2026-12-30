@@ -1,0 +1,310 @@
+"""Core data models for stations, DoA bearings, triangulated targets, commands, and ATAK config."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Optional
+
+from pydantic import BaseModel, Field
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class StationMode(str, Enum):
+    FIXED = "fixed"
+    MOBILE = "mobile"
+
+
+class BandType(str, Enum):
+    VHF = "VHF"
+    UHF = "UHF"
+    CUSTOM = "CUSTOM"
+
+
+class TrackState(str, Enum):
+    TENTATIVE = "tentative"
+    CONFIRMED = "confirmed"
+    STALE = "stale"
+
+
+class FrequencyProfile(BaseModel):
+    """Frequency & UCA antenna spacing profile for VHF/UHF synchronized tuning."""
+
+    name: str
+    band: BandType = BandType.VHF
+    freq_mhz: float = Field(..., gt=24.0, lt=1766.0)
+    ant_spacing_m: float = Field(
+        default=0.30,
+        gt=0.02,
+        lt=5.0,
+        description="KrakenSDR UCA inter-element spacing in meters (typically 0.30-0.45 lambda)",
+    )
+    gain_db: float = Field(default=29.7, ge=0.0, le=49.6)
+    squelch_db: float = Field(default=-40.0)
+    vfo_bw_khz: float = Field(default=12.5, gt=1.0, le=2400.0)
+    ant_arrangement: str = Field(default="UCA")
+
+
+class StationConfig(BaseModel):
+    station_id: str
+    callsign: str
+    mode: StationMode = StationMode.FIXED
+    lat: float = Field(default=13.7563, ge=-90.0, le=90.0)
+    lon: float = Field(default=100.5018, ge=-180.0, le=180.0)
+    alt_m: float = 0.0
+    heading_deg: float = Field(default=0.0, ge=0.0, lt=360.0)
+    cal_offset_deg: float = Field(
+        default=0.0,
+        description="Fixed antenna-north calibration offset in degrees",
+    )
+    magnetic_declination_deg: float = 0.0
+
+
+class BearingReport(BaseModel):
+    """Single DoA measurement reported by a KrakenSDR station."""
+
+    station_id: str
+    callsign: Optional[str] = None
+    timestamp: datetime = Field(default_factory=utc_now)
+    mode: StationMode = StationMode.FIXED
+
+    # Station pose at time of measurement
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    alt_m: float = 0.0
+    heading_deg: float = Field(default=0.0, ge=0.0, lt=360.0)
+    speed_mps: float = 0.0
+
+    # RF & DoA measurement
+    freq_mhz: float = Field(..., gt=24.0, lt=1766.0)
+    doa_relative_deg: float = Field(
+        ...,
+        description="DoA clockwise from antenna reference (0-360 deg)",
+    )
+    true_bearing_deg: float = Field(
+        ...,
+        description="True North azimuth bearing from station toward emitter (0-360 deg)",
+    )
+    confidence: float = Field(
+        default=5.0,
+        ge=0.0,
+        description="KrakenSDR DoA confidence metric (higher is sharper MUSIC peak)",
+    )
+    power_db: float = Field(default=-50.0, description="Max channel power / RSSI in dB")
+    snr_db: Optional[float] = None
+    ant_spacing_m: Optional[float] = None
+
+
+class StationStatus(BaseModel):
+    """Live state of a registered KrakenSDR station on the central server."""
+
+    station_id: str
+    callsign: str
+    mode: StationMode = StationMode.FIXED
+    online: bool = True
+    lat: float
+    lon: float
+    alt_m: float = 0.0
+    heading_deg: float = 0.0
+    speed_mps: float = 0.0
+    freq_mhz: float = 145.0
+    ant_spacing_m: float = 0.30
+    last_bearing_deg: Optional[float] = None
+    last_confidence: Optional[float] = None
+    last_power_db: Optional[float] = None
+    last_seen: datetime = Field(default_factory=utc_now)
+    reports_count: int = 0
+    ws_connected: bool = False
+
+
+class ErrorEllipse(BaseModel):
+    """95% horizontal uncertainty ellipse in meters."""
+
+    semi_major_m: float = Field(..., ge=0.0)
+    semi_minor_m: float = Field(..., ge=0.0)
+    angle_deg: float = Field(
+        default=0.0,
+        description="Orientation of semi-major axis clockwise from True North (deg)",
+    )
+    cep_m: float = Field(..., ge=0.0, description="Circular Error (50% or 95% radius for CoT ce)")
+
+
+class StationBearingUsed(BaseModel):
+    station_id: str
+    callsign: str
+    lat: float
+    lon: float
+    true_bearing_deg: float
+    confidence: float
+    power_db: float
+    residual_deg: float
+    weight: float
+    rejected: bool = False
+
+
+class TargetFix(BaseModel):
+    """Single triangulated geolocation estimate from 2 or more stations."""
+
+    timestamp: datetime = Field(default_factory=utc_now)
+    freq_mhz: float
+    band: BandType = BandType.VHF
+    lat: float
+    lon: float
+    alt_m: float = 0.0
+    ellipse: ErrorEllipse
+    gdop: float = Field(default=1.0, ge=0.0)
+    rms_residual_deg: float = Field(default=0.0, ge=0.0)
+    avg_confidence: float = Field(default=0.0, ge=0.0)
+    max_power_db: float = -100.0
+    num_stations: int = 0
+    bearings: list[StationBearingUsed] = Field(default_factory=list)
+
+
+class TargetTrack(BaseModel):
+    """Smoothed, persistent emitter track published to ATAK and Web Dashboard."""
+
+    track_id: str
+    callsign: str
+    freq_mhz: float
+    band: BandType = BandType.VHF
+    state: TrackState = TrackState.TENTATIVE
+    lat: float
+    lon: float
+    alt_m: float = 0.0
+    ellipse: ErrorEllipse
+    gdop: float = 1.0
+    rms_residual_deg: float = 0.0
+    avg_confidence: float = 0.0
+    max_power_db: float = -100.0
+    num_stations: int = 0
+    hit_count: int = 1
+    first_seen: datetime = Field(default_factory=utc_now)
+    last_seen: datetime = Field(default_factory=utc_now)
+    bearings: list[StationBearingUsed] = Field(default_factory=list)
+    history: list[tuple[float, float]] = Field(default_factory=list)
+
+
+class StationTuneCommand(BaseModel):
+    """Command pushed from Central Server to all Edge Agents to tune in sync."""
+
+    command: str = "tune"
+    freq_mhz: float = Field(..., gt=24.0, lt=1766.0)
+    ant_spacing_m: Optional[float] = Field(default=None, gt=0.02, lt=5.0)
+    gain_db: Optional[float] = Field(default=None, ge=0.0, le=49.6)
+    squelch_db: Optional[float] = None
+    vfo_bw_khz: Optional[float] = Field(default=None, gt=1.0, le=2400.0)
+    target_stations: Optional[list[str]] = None  # None means broadcast to all stations
+
+
+class AtakTransportConfig(BaseModel):
+    """Configuration for ATAK CoT outputs (UDP Multicast, UDP Unicast, TAK Server TCP/TLS)."""
+
+    enabled: bool = True
+
+    # 1. UDP Multicast (standard ATAK local mesh)
+    udp_multicast_enabled: bool = True
+    udp_multicast_group: str = "239.2.3.1"
+    udp_multicast_port: int = 6969
+    udp_multicast_ttl: int = 2
+    udp_multicast_iface: Optional[str] = None
+
+    # 2. UDP Unicast (direct to one or more ATAK EUD IPs, e.g. ["192.168.1.50:4242"])
+    udp_unicast_enabled: bool = False
+    udp_unicast_targets: list[str] = Field(default_factory=list)
+
+    # 3. TAK Server TCP or TLS (OpenTAKServer / FreeTAKServer / Official TAK Server)
+    tak_server_enabled: bool = False
+    tak_server_host: str = "127.0.0.1"
+    tak_server_port: int = 8089
+    tak_server_use_tls: bool = True
+    tak_server_ca_cert: Optional[str] = None
+    tak_server_client_cert: Optional[str] = None
+    tak_server_client_key: Optional[str] = None
+    tak_server_verify_hostname: bool = False
+
+    # CoT display options
+    publish_stations: bool = True
+    publish_lobs: bool = True
+    publish_error_ellipse: bool = True
+    lob_length_km: float = Field(default=25.0, gt=0.5, le=200.0)
+    target_cot_type: str = Field(
+        default="a-u-G-E-S",
+        description="CoT type for detected RF emitter (a-u-G-E-S = Unknown Ground Sensor/Emitter, a-h-G = Hostile Ground)",
+    )
+    station_cot_type: str = Field(
+        default="a-f-G-E-S",
+        description="CoT type for KrakenSDR DF station (Friendly Ground Equipment Sensor)",
+    )
+    target_stale_sec: int = Field(default=45, ge=5, le=3600)
+    station_stale_sec: int = Field(default=60, ge=5, le=3600)
+    min_publish_interval_sec: float = Field(default=1.0, ge=0.2, le=60.0)
+
+
+class FusionConfig(BaseModel):
+    """Tuning parameters for the 3-station triangulation & track manager."""
+
+    window_sec: float = Field(
+        default=3.0,
+        ge=0.5,
+        le=30.0,
+        description="Max age of station bearings to fuse together",
+    )
+    freq_tolerance_mhz: float = Field(
+        default=0.05,
+        ge=0.001,
+        le=5.0,
+        description="Max frequency delta between stations to treat as same emitter",
+    )
+    min_stations: int = Field(default=2, ge=2, le=10)
+    min_confidence: float = Field(default=1.5, ge=0.0)
+    min_power_db: float = Field(default=-95.0)
+    max_residual_deg: float = Field(
+        default=18.0,
+        ge=2.0,
+        le=60.0,
+        description="Outlier rejection threshold when 3+ stations report",
+    )
+    max_range_km: float = Field(
+        default=100.0,
+        ge=1.0,
+        le=500.0,
+        description="Discard intersections unrealistically far from station centroid",
+    )
+    smoothing_alpha: float = Field(
+        default=0.35,
+        gt=0.0,
+        le=1.0,
+        description="Exponential smoothing factor for track positions (lower = smoother)",
+    )
+    confirm_hits: int = Field(default=2, ge=1, le=20)
+    track_stale_sec: float = Field(default=20.0, ge=3.0, le=300.0)
+    track_drop_sec: float = Field(default=90.0, ge=10.0, le=3600.0)
+    cluster_radius_km: float = Field(default=5.0, ge=0.1, le=100.0)
+
+
+class ServerAppConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 8080
+    db_path: str = "data/kraken_df.db"
+    fusion: FusionConfig = Field(default_factory=FusionConfig)
+    atak: AtakTransportConfig = Field(default_factory=AtakTransportConfig)
+    presets: list[FrequencyProfile] = Field(default_factory=list)
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+def classify_band(freq_mhz: float) -> BandType:
+    if 30.0 <= freq_mhz < 300.0:
+        return BandType.VHF
+    if 300.0 <= freq_mhz <= 3000.0:
+        return BandType.UHF
+    return BandType.CUSTOM
+
+
+def recommended_uca_spacing_m(freq_mhz: float, fraction_lambda: float = 0.38) -> float:
+    """Calculate recommended UCA inter-element spacing in meters (< 0.5 lambda to avoid aliasing)."""
+    c = 299.792458  # speed of light in MHz * m
+    wavelength_m = c / freq_mhz
+    return round(wavelength_m * fraction_lambda, 3)
