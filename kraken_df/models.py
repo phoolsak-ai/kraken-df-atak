@@ -224,6 +224,12 @@ class AtakTransportConfig(BaseModel):
     tak_server_client_cert: Optional[str] = None
     tak_server_client_key: Optional[str] = None
     tak_server_verify_hostname: bool = False
+    tak_server_data_package: Optional[str] = Field(
+        default=None,
+        description="Optional path to ATAK Data Package (.zip) or client .p12 to auto-extract on startup",
+    )
+    tak_server_p12_password: Optional[str] = None
+    tak_certs_dir: str = "certs/tak"
 
     # CoT display options
     publish_stations: bool = True
@@ -351,10 +357,27 @@ class ScannerConfig(BaseModel):
     channels: list[ScanChannel] = Field(default_factory=list)
 
 
+class AreaConfig(BaseModel):
+    """Default map center and operating area configuration (editable & persisted)."""
+
+    name: str = "Bangkok / Metro"
+    center_lat: float = Field(default=13.7563, ge=-90.0, le=90.0)
+    center_lon: float = Field(default=100.5018, ge=-180.0, le=180.0)
+    zoom: int = Field(default=12, ge=4, le=18)
+    baseline_km: float = Field(
+        default=10.0,
+        ge=0.5,
+        le=150.0,
+        description="Nominal inter-station baseline distance in km (used for simulator / planning)",
+    )
+
+
 class ServerAppConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8080
     db_path: str = "data/kraken_df.db"
+    area_state_path: str = "data/area_config.json"
+    area: AreaConfig = Field(default_factory=AreaConfig)
     fusion: FusionConfig = Field(default_factory=FusionConfig)
     atak: AtakTransportConfig = Field(default_factory=AtakTransportConfig)
     scanner: ScannerConfig = Field(default_factory=ScannerConfig)

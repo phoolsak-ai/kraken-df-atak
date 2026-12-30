@@ -364,6 +364,7 @@
         <div class="tab active" onclick="switchTab('ops', this)">Live Ops</div>
         <div class="tab" onclick="switchTab('scan', this)">Scanner</div>
         <div class="tab" onclick="switchTab('atak', this)">ATAK CoT</div>
+        <div class="tab" onclick="switchTab('area', this)">Area</div>
         <div class="tab" onclick="switchTab('sim', this)">Simulator</div>
       </div>
 
@@ -457,8 +458,34 @@
         </div>
       </div>
 
-      <!-- Tab 3: ATAK CoT Config & Live XML -->
+      <!-- Tab 3: ATAK CoT Config & Data Package mTLS -->
       <div id="tab-atak" class="tab-body">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">TAK Server Data Package (.zip / .p12)</span>
+            <span class="badge vhf">mTLS AUTO</span>
+          </div>
+          <p style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
+            Upload ATAK Data Package (<b>.zip</b>) from Official TAK Server / OpenTAKServer / FreeTAKServer, or a standalone client <b>.p12/.pfx</b> certificate to auto-extract mTLS certs &amp; connect.
+          </p>
+          <div class="form-row">
+            <label>Package (.zip / .p12)</label>
+            <input type="file" id="dpFileInput" accept=".zip,.p12,.pfx" style="width:205px;font-size:11px;" />
+          </div>
+          <div class="form-row">
+            <label>Optional CA (.p12/.pem)</label>
+            <input type="file" id="dpCaInput" accept=".p12,.pfx,.pem,.crt,.cer" style="width:205px;font-size:11px;" />
+          </div>
+          <div class="form-row">
+            <label>Password (opt)</label>
+            <input type="text" id="dpPassword" placeholder="Auto from .pref / atakatak" />
+          </div>
+          <div class="btn-row">
+            <button class="primary" onclick="uploadDataPackage()">Import &amp; Connect mTLS</button>
+          </div>
+          <div id="dpStatus" style="margin-top:7px;font-size:11px;font-family:var(--mono);color:var(--emerald);"></div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <span class="card-title">ATAK Transport Settings</span>
@@ -514,7 +541,48 @@
         </div>
       </div>
 
-      <!-- Tab 4: Simulator Controls -->
+      <!-- Tab 4: Operating Area & Default Coordinates -->
+      <div id="tab-area" class="tab-body">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Operating Area &amp; Default Map Center</span>
+            <span class="badge fixed">PERSISTED</span>
+          </div>
+          <p style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
+            Select a Thailand regional preset or enter your exact field coordinates. Saving persists across restarts and realigns the map &amp; 3-station simulator layout.
+          </p>
+          <div class="form-row">
+            <label>Thailand Region Preset</label>
+            <select id="areaPresetSelect" style="width:205px;"></select>
+          </div>
+          <div class="form-row">
+            <label>Area Name</label>
+            <input type="text" id="areaName" placeholder="Operating Area Name" />
+          </div>
+          <div class="form-row">
+            <label>Center Latitude</label>
+            <input type="number" id="areaLat" step="0.0001" value="13.7563" />
+          </div>
+          <div class="form-row">
+            <label>Center Longitude</label>
+            <input type="number" id="areaLon" step="0.0001" value="100.5018" />
+          </div>
+          <div class="form-row">
+            <label>Map Zoom / Baseline (km)</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="areaZoom" min="5" max="18" value="12" style="width:65px" />
+              <input type="number" id="areaBaseline" step="0.5" min="0.5" max="150" value="10.0" style="width:75px" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button onclick="grabMapCenter()">Use Current Map Center</button>
+            <button class="primary" onclick="saveAreaConfig()">Save Area &amp; Recenter</button>
+          </div>
+          <div id="areaMsg" style="margin-top:6px;font-size:11px;font-family:var(--mono);color:var(--emerald);"></div>
+        </div>
+      </div>
+
+      <!-- Tab 5: Simulator Controls -->
       <div id="tab-sim" class="tab-body">
         <div class="card">
           <div class="card-head">
@@ -576,6 +644,7 @@
     let appState = null;
     let atakFormInitialized = false;
     let scannerFormInitialized = false;
+    let areaFormInitialized = false;
     let presetsLoaded = false;
 
     function switchTab(name, el) {
@@ -735,21 +804,48 @@
         document.getElementById("simMultiMode").checked = !!state.simulator.multi_emitter_mode;
       }
 
+      // Populate area presets & center map once on initial load
+      if (!areaFormInitialized && state.area) {
+        const aSel = document.getElementById("areaPresetSelect");
+        aSel.innerHTML = '<option value="">-- Custom Coordinates --</option>';
+        (state.area_presets || []).forEach((ap, idx) => {
+          const opt = document.createElement("option");
+          opt.value = idx;
+          opt.textContent = ap.name;
+          if (ap.name === state.area.name) opt.selected = true;
+          aSel.appendChild(opt);
+        });
+        aSel.onchange = () => {
+          const ap = (state.area_presets || [])[Number(aSel.value)];
+          if (ap) {
+            document.getElementById("areaName").value = ap.name;
+            document.getElementById("areaLat").value = ap.center_lat.toFixed(5);
+            document.getElementById("areaLon").value = ap.center_lon.toFixed(5);
+            document.getElementById("areaZoom").value = ap.zoom;
+            document.getElementById("areaBaseline").value = ap.baseline_km;
+          }
+        };
+        document.getElementById("areaName").value = state.area.name || "";
+        document.getElementById("areaLat").value = state.area.center_lat.toFixed(5);
+        document.getElementById("areaLon").value = state.area.center_lon.toFixed(5);
+        document.getElementById("areaZoom").value = state.area.zoom || 12;
+        document.getElementById("areaBaseline").value = state.area.baseline_km || 10.0;
+        map.setView([state.area.center_lat, state.area.center_lon], state.area.zoom || 12);
+        areaFormInitialized = true;
+      }
+
       // Sync ATAK form once on load
       if (!atakFormInitialized && state.atak_config) {
-        const a = state.atak_config;
-        document.getElementById("atakEnabled").checked = a.enabled;
-        document.getElementById("atakMcastEnabled").checked = a.udp_multicast_enabled;
-        document.getElementById("atakMcastAddr").value = `${a.udp_multicast_group}:${a.udp_multicast_port}`;
-        document.getElementById("atakUcastEnabled").checked = a.udp_unicast_enabled;
-        document.getElementById("atakUcastTargets").value = (a.udp_unicast_targets || []).join(", ");
-        document.getElementById("atakTakEnabled").checked = a.tak_server_enabled;
-        document.getElementById("atakTakAddr").value = `${a.tak_server_host}:${a.tak_server_port}`;
-        document.getElementById("atakTakTls").checked = a.tak_server_use_tls;
-        document.getElementById("atakTargetType").value = a.target_cot_type;
-        document.getElementById("atakPubLobs").checked = a.publish_lobs;
-        document.getElementById("atakPubEllipse").checked = a.publish_error_ellipse;
+        syncAtakFormFromConfig(state.atak_config);
         atakFormInitialized = true;
+      }
+
+      // Show imported TAK Data Package metadata if present
+      if (state.datapackage_info) {
+        const dp = state.datapackage_info;
+        const exp = dp.client_not_after ? dp.client_not_after.slice(0, 10) : "N/A";
+        document.getElementById("dpStatus").textContent =
+          `Loaded [${dp.source_type.toUpperCase()}]: ${dp.host || "manual"}:${dp.port || 8089} | CN=${dp.client_subject_cn || "N/A"} | Exp=${exp} | CAs=${dp.ca_count}`;
       }
 
       // ATAK Status & XML log
@@ -1056,6 +1152,106 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+    }
+
+    function syncAtakFormFromConfig(a) {
+      if (!a) return;
+      document.getElementById("atakEnabled").checked = a.enabled;
+      document.getElementById("atakMcastEnabled").checked = a.udp_multicast_enabled;
+      document.getElementById("atakMcastAddr").value = `${a.udp_multicast_group}:${a.udp_multicast_port}`;
+      document.getElementById("atakUcastEnabled").checked = a.udp_unicast_enabled;
+      document.getElementById("atakUcastTargets").value = (a.udp_unicast_targets || []).join(", ");
+      document.getElementById("atakTakEnabled").checked = a.tak_server_enabled;
+      document.getElementById("atakTakAddr").value = `${a.tak_server_host}:${a.tak_server_port}`;
+      document.getElementById("atakTakTls").checked = a.tak_server_use_tls;
+      document.getElementById("atakTargetType").value = a.target_cot_type;
+      document.getElementById("atakPubLobs").checked = a.publish_lobs;
+      document.getElementById("atakPubEllipse").checked = a.publish_error_ellipse;
+    }
+
+    async function uploadDataPackage() {
+      const fileInput = document.getElementById("dpFileInput");
+      const caInput = document.getElementById("dpCaInput");
+      const pwd = document.getElementById("dpPassword").value.trim();
+      const statusEl = document.getElementById("dpStatus");
+
+      if (!fileInput.files || !fileInput.files.length) {
+        statusEl.style.color = "var(--amber)";
+        statusEl.textContent = "Please choose a .zip Data Package or .p12 certificate file first.";
+        return;
+      }
+
+      const mainFile = fileInput.files[0];
+      const lowerName = mainFile.name.toLowerCase();
+      const form = new FormData();
+      let endpoint = "/api/v1/atak/datapackage";
+
+      if (lowerName.endsWith(".zip")) {
+        form.append("file", mainFile);
+        if (pwd) form.append("password", pwd);
+        form.append("auto_enable", "true");
+      } else {
+        endpoint = "/api/v1/atak/p12";
+        form.append("client_p12", mainFile);
+        if (caInput.files && caInput.files.length) {
+          form.append("ca_file", caInput.files[0]);
+        }
+        if (pwd) form.append("password", pwd);
+        const tak = document.getElementById("atakTakAddr").value.split(":");
+        if (tak[0] && tak[0].trim()) form.append("host", tak[0].trim());
+        if (tak[1] && !isNaN(parseInt(tak[1], 10))) form.append("port", parseInt(tak[1], 10));
+        form.append("use_tls", document.getElementById("atakTakTls").checked ? "true" : "false");
+        form.append("auto_enable", "true");
+      }
+
+      statusEl.style.color = "var(--cyan)";
+      statusEl.textContent = "Extracting certificates and updating TAK Server config...";
+
+      try {
+        const resp = await fetch(endpoint, { method: "POST", body: form });
+        const data = await resp.json();
+        if (!resp.ok) {
+          statusEl.style.color = "var(--red)";
+          statusEl.textContent = `Import error: ${data.detail || resp.statusText}`;
+          return;
+        }
+        if (data.config) syncAtakFormFromConfig(data.config);
+        const imp = data.imported || {};
+        const exp = imp.client_not_after ? imp.client_not_after.slice(0, 10) : "N/A";
+        const warn = (imp.warnings && imp.warnings.length) ? ` | Warn: ${imp.warnings.join("; ")}` : "";
+        statusEl.style.color = "var(--emerald)";
+        statusEl.textContent = `OK -> ${imp.host || "set host"}:${imp.port || 8089} | CN=${imp.client_subject_cn || "N/A"} | Exp=${exp} | CAs=${imp.ca_count}${warn}`;
+      } catch (err) {
+        statusEl.style.color = "var(--red)";
+        statusEl.textContent = `Upload failed: ${err}`;
+      }
+    }
+
+    function grabMapCenter() {
+      const c = map.getCenter();
+      document.getElementById("areaLat").value = c.lat.toFixed(5);
+      document.getElementById("areaLon").value = c.lng.toFixed(5);
+      document.getElementById("areaZoom").value = map.getZoom();
+      document.getElementById("areaMsg").textContent = "Captured current map center — click Save Area & Recenter to persist.";
+    }
+
+    async function saveAreaConfig() {
+      const payload = {
+        name: document.getElementById("areaName").value.trim() || "Custom Operating Area",
+        center_lat: parseFloat(document.getElementById("areaLat").value),
+        center_lon: parseFloat(document.getElementById("areaLon").value),
+        zoom: parseInt(document.getElementById("areaZoom").value, 10) || 12,
+        baseline_km: parseFloat(document.getElementById("areaBaseline").value) || 10.0,
+      };
+      const resp = await fetch("/api/v1/area", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (resp.ok) {
+        map.flyTo([payload.center_lat, payload.center_lon], payload.zoom, { duration: 0.8 });
+        document.getElementById("areaMsg").textContent = `Saved "${payload.name}" (${payload.center_lat.toFixed(4)}, ${payload.center_lon.toFixed(4)})`;
+      }
     }
 
     async function sendAtakTest() {

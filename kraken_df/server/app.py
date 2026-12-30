@@ -10,14 +10,20 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
+from kraken_df.atak.datapackage import (
+    DataPackageImportResult,
+    extract_atak_data_package,
+    extract_p12_bundle,
+)
 from kraken_df.atak.publisher import AtakPublisher
-from kraken_df.config import load_server_config
+from kraken_df.config import THAILAND_AREA_PRESETS, load_server_config, save_area_config
 from kraken_df.fusion.tracker import FusionTracker
 from kraken_df.models import (
+    AreaConfig,
     AtakTransportConfig,
     BearingReport,
     FusionConfig,
@@ -71,7 +77,13 @@ class HubState:
 
     def __init__(self, config: Optional[ServerAppConfig] = None) -> None:
         self.config = config or load_server_config()
+        self.area: AreaConfig = self.config.area
         self.tracker = FusionTracker(self.config.fusion)
+        self.last_datapackage_info: Optional[dict[str, Any]] = None
+
+        # Auto-extract ATAK Data Package (.zip / .p12) on startup if configured in server.yaml
+        self._autoload_startup_datapackage()
+
         self.atak = AtakPublisher(self.config.atak)
         self.store = DetectionStore(self.config.db_path)
 
@@ -86,13 +98,65 @@ class HubState:
 
         self.station_sockets: dict[str, WebSocket] = {}
         self.dashboard_sockets: set[WebSocket] = set()
-        self.simulator = RFSimulator(on_bearing=self.handle_bearing)
+        self.simulator = RFSimulator(on_bearing=self.handle_bearing, area=self.area)
         self.scanner = SynchronizedScanner(
             config=self.config.scanner,
             on_tune=self._scanner_tune,
             on_state_change=self.broadcast_dashboard_state,
         )
         self._maintenance_task: Optional[asyncio.Task[None]] = None
+
+    def _autoload_startup_datapackage(self) -> None:
+        dp_path_str = self.config.atak.tak_server_data_package
+        if not dp_path_str:
+            return
+        dp_path = Path(dp_path_str)
+        if not dp_path.exists():
+            logger.warning("Configured tak_server_data_package not found: %s", dp_path)
+            return
+        try:
+            raw = dp_path.read_bytes()
+            if dp_path.suffix.lower() == ".zip":
+                res = extract_atak_data_package(
+                    raw,
+                    output_dir=self.config.atak.tak_certs_dir,
+                    password_override=self.config.atak.tak_server_p12_password,
+                )
+            else:
+                res = extract_p12_bundle(
+                    raw,
+                    output_dir=self.config.atak.tak_certs_dir,
+                    password=self.config.atak.tak_server_p12_password,
+                    host=self.config.atak.tak_server_host,
+                    port=self.config.atak.tak_server_port,
+                    use_tls=self.config.atak.tak_server_use_tls,
+                )
+            self._apply_datapackage_to_config(self.config.atak, res, enable_tak=True)
+            self.last_datapackage_info = res.to_dict()
+            logger.info("Auto-loaded TAK Data Package from %s -> %s:%s", dp_path, res.host, res.port)
+        except Exception as exc:
+            logger.error("Failed auto-loading TAK Data Package %s: %s", dp_path, exc)
+
+    @staticmethod
+    def _apply_datapackage_to_config(
+        cfg: AtakTransportConfig,
+        res: DataPackageImportResult,
+        enable_tak: bool = True,
+    ) -> AtakTransportConfig:
+        if res.host:
+            cfg.tak_server_host = res.host
+        if res.port:
+            cfg.tak_server_port = res.port
+        cfg.tak_server_use_tls = res.use_tls
+        if res.ca_cert_path:
+            cfg.tak_server_ca_cert = res.ca_cert_path
+        if res.client_cert_path:
+            cfg.tak_server_client_cert = res.client_cert_path
+        if res.client_key_path:
+            cfg.tak_server_client_key = res.client_key_path
+        if enable_tak and cfg.tak_server_host:
+            cfg.tak_server_enabled = True
+        return cfg
 
     async def start(self) -> None:
         self._maintenance_task = asyncio.create_task(self._maintenance_loop())
@@ -195,12 +259,15 @@ class HubState:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "active_freq_mhz": self.active_freq_mhz,
             "active_ant_spacing_m": self.active_ant_spacing_m,
+            "area": self.area.model_dump(mode="json"),
+            "area_presets": [a.model_dump(mode="json") for a in THAILAND_AREA_PRESETS],
             "stations": [s.model_dump(mode="json") for s in self.tracker.stations.values()],
             "tracks": [t.model_dump(mode="json") for t in self.tracker.tracks.values()],
             "presets": [p.model_dump(mode="json") for p in self.config.presets],
             "fusion_config": self.tracker.config.model_dump(mode="json"),
             "atak_config": self.atak.config.model_dump(mode="json"),
             "atak_status": self.atak.status_summary(),
+            "datapackage_info": self.last_datapackage_info,
             "recent_cot": list(self.atak.recent_cot)[:12],
             "scanner": self.scanner.state_dict(),
             "simulator": self.simulator.state_dict(),
@@ -286,6 +353,104 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
         await hub.broadcast_dashboard_state()
         return {"config": hub.atak.config.model_dump(mode="json"), "status": hub.atak.status_summary()}
 
+    @application.post("/api/v1/atak/datapackage")
+    async def upload_atak_datapackage(
+        file: UploadFile = File(...),
+        password: Optional[str] = Form(default=None),
+        auto_enable: bool = Form(default=True),
+    ) -> dict[str, Any]:
+        """Upload an ATAK Data Package (.zip) from Official TAK Server, OpenTAKServer, or FreeTAKServer."""
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty file uploaded")
+        pwd = password.strip() if password and password.strip() else None
+        try:
+            res = extract_atak_data_package(
+                raw,
+                output_dir=hub.atak.config.tak_certs_dir,
+                password_override=pwd,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        updated_cfg = hub.atak.config.model_copy(deep=True)
+        hub._apply_datapackage_to_config(updated_cfg, res, enable_tak=auto_enable)
+        await hub.atak.update_config(updated_cfg)
+        hub.last_datapackage_info = res.to_dict()
+        await hub.broadcast_dashboard_state()
+        return {
+            "imported": res.to_dict(),
+            "config": hub.atak.config.model_dump(mode="json"),
+            "status": hub.atak.status_summary(),
+        }
+
+    @application.post("/api/v1/atak/p12")
+    async def upload_atak_p12(
+        client_p12: UploadFile = File(...),
+        ca_file: Optional[UploadFile] = File(default=None),
+        password: Optional[str] = Form(default=None),
+        ca_password: Optional[str] = Form(default=None),
+        host: Optional[str] = Form(default=None),
+        port: Optional[int] = Form(default=None),
+        use_tls: bool = Form(default=True),
+        auto_enable: bool = Form(default=True),
+    ) -> dict[str, Any]:
+        """Upload a standalone client .p12/.pfx certificate (and optional CA .p12/.pem) for mTLS."""
+        client_bytes = await client_p12.read()
+        if not client_bytes:
+            raise HTTPException(status_code=400, detail="Empty client .p12 uploaded")
+        ca_bytes = await ca_file.read() if ca_file is not None else None
+        pwd = password.strip() if password and password.strip() else None
+        ca_pwd = ca_password.strip() if ca_password and ca_password.strip() else None
+        host_val = host.strip() if host and host.strip() else None
+
+        try:
+            res = extract_p12_bundle(
+                client_p12_bytes=client_bytes,
+                output_dir=hub.atak.config.tak_certs_dir,
+                password=pwd,
+                ca_bytes=ca_bytes if ca_bytes else None,
+                ca_filename=ca_file.filename if ca_file else None,
+                ca_password=ca_pwd,
+                host=host_val,
+                port=port,
+                use_tls=use_tls,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        updated_cfg = hub.atak.config.model_copy(deep=True)
+        hub._apply_datapackage_to_config(updated_cfg, res, enable_tak=auto_enable)
+        await hub.atak.update_config(updated_cfg)
+        hub.last_datapackage_info = res.to_dict()
+        await hub.broadcast_dashboard_state()
+        return {
+            "imported": res.to_dict(),
+            "config": hub.atak.config.model_dump(mode="json"),
+            "status": hub.atak.status_summary(),
+        }
+
+    @application.get("/api/v1/area")
+    async def get_area_config() -> dict[str, Any]:
+        return {
+            "area": hub.area.model_dump(mode="json"),
+            "area_presets": [a.model_dump(mode="json") for a in THAILAND_AREA_PRESETS],
+        }
+
+    @application.put("/api/v1/area")
+    async def update_area_config(area: AreaConfig) -> dict[str, Any]:
+        hub.area = area
+        hub.config.area = area
+        if hub.config.area_state_path and hub.config.db_path != ":memory:":
+            save_area_config(area, hub.config.area_state_path)
+        hub.simulator.recenter_area(area)
+        hub.tracker.clear_tracks()
+        await hub.broadcast_dashboard_state()
+        return {
+            "area": hub.area.model_dump(mode="json"),
+            "simulator": hub.simulator.state_dict(),
+        }
+
     @application.post("/api/v1/atak/test")
     async def send_atak_test() -> dict[str, Any]:
         """Publish all active stations and tracks immediately to ATAK for connectivity verification."""
@@ -294,12 +459,11 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
         for trk in hub.tracker.tracks.values():
             await hub.atak.publish_track(trk, force=True)
         if not hub.tracker.stations and not hub.tracker.tracks:
-            # Send a standalone ping marker at Bangkok default coordinates
             test_station = StationStatus(
                 station_id="ping",
                 callsign="KRAKEN-DF-TEST",
-                lat=13.7563,
-                lon=100.5018,
+                lat=hub.area.center_lat,
+                lon=hub.area.center_lon,
                 freq_mhz=hub.active_freq_mhz,
             )
             await hub.atak.publish_station(test_station, force=True)

@@ -9,6 +9,7 @@ dist/
 build/
 data/*.db
 data/*.db-journal
+data/area_config.json
 *.log
 .DS_Store
 station.yaml

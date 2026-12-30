@@ -2,6 +2,15 @@
 host: "0.0.0.0"
 port: 8080
 db_path: "data/kraken_df.db"
+area_state_path: "data/area_config.json"
+
+# Default operating area (can also be edited & saved persistently from Web Dashboard -> Area tab)
+area:
+  name: "กรุงเทพฯ / ปริมณฑล (Bangkok Metro)"
+  center_lat: 13.7563
+  center_lon: 100.5018
+  zoom: 12
+  baseline_km: 10.0
 
 fusion:
   window_sec: 3.0            # Time window to match bearings across the 3 stations
@@ -36,9 +45,14 @@ atak:
   tak_server_host: "tak.example.local"
   tak_server_port: 8089
   tak_server_use_tls: true
-  tak_server_ca_cert: "/etc/kraken-df/certs/ca.pem"
-  tak_server_client_cert: "/etc/kraken-df/certs/client.pem"
-  tak_server_client_key: "/etc/kraken-df/certs/client.key"
+  # Option A: Auto-load ATAK Data Package (.zip) or client .p12 on startup (or upload via Web UI)
+  tak_server_data_package: null    # e.g. "certs/takserver-datapackage.zip"
+  tak_server_p12_password: null    # Leave null to auto-read from .pref (or default "atakatak")
+  tak_certs_dir: "certs/tak"
+  # Option B: Direct PEM paths (auto-populated when Data Package is imported)
+  tak_server_ca_cert: null
+  tak_server_client_cert: null
+  tak_server_client_key: null
   tak_server_verify_hostname: false
 
   # Display options in ATAK
@@ -52,6 +66,7 @@ atak:
   station_stale_sec: 60
   min_publish_interval_sec: 1.0
 
+# Synchronized 3-Station Auto Frequency Scanner (VHF High 136-174 MHz + UHF 400-470 MHz)
 scanner:
   dwell_sec: 4.0             # Seconds to listen on each channel
   settle_sec: 1.0            # Hardware retune / phase settle grace window
@@ -62,34 +77,63 @@ scanner:
   min_hold_power_db: -82.0
   lock_ant_spacing_m: null   # Set e.g. 0.30 if all 3 stations use one fixed VHF/UHF UCA array
   channels:
+    - channel_id: "vhf-138"
+      label: "VHF High Tactical"
+      freq_mhz: 138.000
+      ant_spacing_m: 0.82
+      enabled: true
     - channel_id: "vhf-145"
-      label: "VHF Amateur 2m"
+      label: "VHF 2m / Reference"
       freq_mhz: 145.000
       ant_spacing_m: 0.78
       enabled: true
     - channel_id: "vhf-152"
-      label: "VHF Rescue"
+      label: "VHF Land Mobile / Ops"
       freq_mhz: 152.000
       ant_spacing_m: 0.75
       enabled: true
+    - channel_id: "vhf-155"
+      label: "VHF Gov / Dispatch"
+      freq_mhz: 155.500
+      ant_spacing_m: 0.73
+      enabled: true
+    - channel_id: "vhf-162"
+      label: "VHF High Public Safety"
+      freq_mhz: 162.500
+      ant_spacing_m: 0.70
+      enabled: true
     - channel_id: "vhf-168"
-      label: "VHF High Band"
+      label: "VHF Rescue / Emergency"
       freq_mhz: 168.275
       ant_spacing_m: 0.68
       enabled: true
+    - channel_id: "vhf-172"
+      label: "VHF High Upper"
+      freq_mhz: 172.000
+      ant_spacing_m: 0.66
+      enabled: true
+    - channel_id: "uhf-422"
+      label: "UHF Commercial TH 422"
+      freq_mhz: 422.200
+      ant_spacing_m: 0.27
+      enabled: true
     - channel_id: "uhf-433"
-      label: "UHF ISM 433"
+      label: "UHF ISM / Telemetry"
       freq_mhz: 433.920
       ant_spacing_m: 0.26
       enabled: true
     - channel_id: "uhf-446"
-      label: "UHF PMR 446"
-      freq_mhz: 446.006
+      label: "UHF PMR446"
+      freq_mhz: 446.00625
+      ant_spacing_m: 0.25
+      enabled: true
+    - channel_id: "uhf-452"
+      label: "UHF Land Mobile"
+      freq_mhz: 452.500
       ant_spacing_m: 0.25
       enabled: true
     - channel_id: "uhf-462"
-      label: "UHF Tactical 462"
+      label: "UHF Tactical / Commercial"
       freq_mhz: 462.5625
       ant_spacing_m: 0.24
       enabled: true
-

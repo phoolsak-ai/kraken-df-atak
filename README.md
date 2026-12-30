@@ -95,7 +95,13 @@ KrakenSDR ใช้สายอากาศแบบวงกลม 5 ต้น 
 
 1. **UDP Multicast (`239.2.3.1:6969`)**: สำหรับวง LAN/WiFi/VPN เดียวกัน เครื่อง ATAK จะเห็นสถานี เส้น LOB เป้าหมาย และวงรี 95% ทันทีโดยไม่ต้องมี TAK Server
 2. **UDP Unicast (`<ATAK_IP>:4242`)**: ส่งตรงไปยังเครื่อง ATAK ผ่าน VPN (WireGuard/Tailscale) กรณีเครือข่ายไม่รองรับ Multicast
-3. **TAK Server (TCP / mTLS)**: เชื่อมต่อ OpenTAKServer, FreeTAKServer หรือ Official TAK Server พร้อมรองรับ Client Certificate (`ca.pem`, `client.pem`, `client.key`)
+3. **TAK Server (TCP / mTLS — รองรับ Official TAK Server, OpenTAKServer และ FreeTAKServer):**
+   - **วิธีง่ายที่สุด (Auto Data Package):** อัปโหลดไฟล์ **ATAK Data Package (`.zip`)** หรือไฟล์ใบรับรอง **`.p12`/`.pfx`** ผ่านแท็บ **ATAK CoT** บน Web Dashboard ได้เลย ระบบจะอ่าน `.pref` แตกใบรับรอง `ca.pem`, `client.pem`, `client.key` ลงในโฟลเดอร์ `certs/tak/` (ไม่อยู่ใน git) และเชื่อมต่อ mTLS ให้อัตโนมัติ (รองรับไฟล์ `.p12` รุ่นเก่าด้วย `openssl -legacy` fallback)
+   - หรือกำหนด `tak_server_data_package: "certs/takserver-datapackage.zip"` ใน `server.yaml` เพื่อให้โหลดและเชื่อมต่อ mTLS อัตโนมัติทุกครั้งที่เปิดเซิร์ฟเวอร์
+
+### การตั้งค่าพื้นที่ปฏิบัติงาน (Operating Area) & ย่านความถี่จริง
+- ชุด Preset เริ่มต้นครอบคลุมย่าน **VHF High (136–174 MHz)** และ **UHF Commercial / PMR / ISM (400–470 MHz)**
+- สามารถเปลี่ยนพิกัดเริ่มต้นแผนที่และพื้นที่ปฏิบัติงานได้ทันทีในแท็บ **Area** (เลือกจังหวัด Preset หรือกด *Use Current Map Center* แล้วบันทึก) ระบบจะบันทึกค่าไว้ใน `data/area_config.json` ถาวรข้ามการรีสตาร์ทเซิร์ฟเวอร์
 
 ### รายการ CoT ที่ส่งเข้า ATAK
 - **สถานี DF ทั้ง 3 จุด** (`a-f-G-E-S`): แสดงตำแหน่ง ทิศทางเสา ความถี่ และค่ากำลังสัญญาณล่าสุด

@@ -11,7 +11,7 @@ from typing import Awaitable, Callable, Optional
 from pydantic import BaseModel, Field
 
 from kraken_df.fusion.geo import destination_point, haversine_m, initial_bearing_deg, wrap_angle_360
-from kraken_df.models import BearingReport, StationMode, recommended_uca_spacing_m
+from kraken_df.models import AreaConfig, BearingReport, StationMode, recommended_uca_spacing_m
 
 
 class SimStation(BaseModel):
@@ -46,7 +46,11 @@ class SimEmitter(BaseModel):
 class RFSimulator:
     """Generates live 3-station KrakenSDR BearingReports directly into the fusion pipeline."""
 
-    def __init__(self, on_bearing: Callable[[BearingReport], Awaitable[None]]) -> None:
+    def __init__(
+        self,
+        on_bearing: Callable[[BearingReport], Awaitable[None]],
+        area: Optional[AreaConfig] = None,
+    ) -> None:
         self._on_bearing = on_bearing
         self.running: bool = False
         self.tick_sec: float = 1.0
@@ -54,39 +58,7 @@ class RFSimulator:
         self.ant_spacing_m: float = recommended_uca_spacing_m(145.000)
         self._task: Optional[asyncio.Task[None]] = None
 
-        # Default 3-station triangle around Bangkok (2 Fixed + 1 Mobile patrol vehicle)
-        self.stations: list[SimStation] = [
-            SimStation(
-                station_id="kraken-1",
-                callsign="DF-ALPHA",
-                mode=StationMode.FIXED,
-                lat=13.8150,
-                lon=100.4600,
-                heading_deg=0.0,
-            ),
-            SimStation(
-                station_id="kraken-2",
-                callsign="DF-BRAVO",
-                mode=StationMode.FIXED,
-                lat=13.8050,
-                lon=100.5850,
-                heading_deg=0.0,
-            ),
-            SimStation(
-                station_id="kraken-3",
-                callsign="DF-CHARLIE-MOB",
-                mode=StationMode.MOBILE,
-                lat=13.6950,
-                lon=100.5150,
-                heading_deg=90.0,
-                speed_mps=11.0,
-                orbit_center_lat=13.6950,
-                orbit_center_lon=100.5150,
-                orbit_radius_m=900.0,
-                orbit_angle_deg=0.0,
-            ),
-        ]
-
+        self.stations: list[SimStation] = []
         self.emitter = SimEmitter(
             emitter_id="SIM-TX-1",
             label="VHF Target (145.000 MHz)",
@@ -96,25 +68,136 @@ class RFSimulator:
             moving=False,
             noise_sigma_deg=2.0,
         )
-
-        # Multi-emitter scenario for testing Auto Frequency Scanner across VHF + UHF
         self.multi_emitter_mode: bool = False
-        self.emitters: list[SimEmitter] = [
+        self.emitters: list[SimEmitter] = []
+
+        if area is not None:
+            self.recenter_area(area)
+        else:
+            # Default 3-station triangle around Bangkok (2 Fixed + 1 Mobile patrol vehicle)
+            self.stations = [
+                SimStation(
+                    station_id="kraken-1",
+                    callsign="DF-ALPHA",
+                    mode=StationMode.FIXED,
+                    lat=13.8150,
+                    lon=100.4600,
+                    heading_deg=0.0,
+                ),
+                SimStation(
+                    station_id="kraken-2",
+                    callsign="DF-BRAVO",
+                    mode=StationMode.FIXED,
+                    lat=13.8050,
+                    lon=100.5850,
+                    heading_deg=0.0,
+                ),
+                SimStation(
+                    station_id="kraken-3",
+                    callsign="DF-CHARLIE-MOB",
+                    mode=StationMode.MOBILE,
+                    lat=13.6950,
+                    lon=100.5150,
+                    heading_deg=90.0,
+                    speed_mps=11.0,
+                    orbit_center_lat=13.6950,
+                    orbit_center_lon=100.5150,
+                    orbit_radius_m=900.0,
+                    orbit_angle_deg=0.0,
+                ),
+            ]
+            self.emitters = [
+                SimEmitter(
+                    emitter_id="SIM-VHF-145",
+                    label="VHF Ops (152.000 MHz)",
+                    freq_mhz=152.000,
+                    lat=13.7760,
+                    lon=100.4960,
+                    moving=False,
+                    noise_sigma_deg=1.8,
+                ),
+                SimEmitter(
+                    emitter_id="SIM-VHF-145-REF",
+                    label="VHF 2m (145.000 MHz)",
+                    freq_mhz=145.000,
+                    lat=13.7720,
+                    lon=100.4990,
+                    moving=False,
+                    noise_sigma_deg=1.8,
+                ),
+                SimEmitter(
+                    emitter_id="SIM-UHF-433",
+                    label="UHF ISM (433.920 MHz)",
+                    freq_mhz=433.920,
+                    lat=13.7420,
+                    lon=100.5460,
+                    moving=False,
+                    noise_sigma_deg=1.8,
+                ),
+            ]
+
+    def recenter_area(self, area: AreaConfig) -> None:
+        """Position the 3 simulated stations in a balanced triangle around the chosen operating area."""
+        # Circumradius for equilateral triangle of side length baseline_km: R = side / sqrt(3)
+        radius_m = max(500.0, (area.baseline_km * 1000.0) / math.sqrt(3.0))
+        s1_lat, s1_lon = destination_point(area.center_lat, area.center_lon, 315.0, radius_m)
+        s2_lat, s2_lon = destination_point(area.center_lat, area.center_lon, 55.0, radius_m)
+        s3_lat, s3_lon = destination_point(area.center_lat, area.center_lon, 180.0, radius_m)
+
+        self.stations = [
+            SimStation(
+                station_id="kraken-1",
+                callsign="DF-ALPHA",
+                mode=StationMode.FIXED,
+                lat=round(s1_lat, 6),
+                lon=round(s1_lon, 6),
+                heading_deg=0.0,
+            ),
+            SimStation(
+                station_id="kraken-2",
+                callsign="DF-BRAVO",
+                mode=StationMode.FIXED,
+                lat=round(s2_lat, 6),
+                lon=round(s2_lon, 6),
+                heading_deg=0.0,
+            ),
+            SimStation(
+                station_id="kraken-3",
+                callsign="DF-CHARLIE-MOB",
+                mode=StationMode.MOBILE,
+                lat=round(s3_lat, 6),
+                lon=round(s3_lon, 6),
+                heading_deg=90.0,
+                speed_mps=11.0,
+                orbit_center_lat=round(s3_lat, 6),
+                orbit_center_lon=round(s3_lon, 6),
+                orbit_radius_m=min(900.0, radius_m * 0.18),
+                orbit_angle_deg=0.0,
+            ),
+        ]
+
+        em_lat, em_lon = destination_point(area.center_lat, area.center_lon, 45.0, radius_m * 0.25)
+        self.emitter.lat = round(em_lat, 6)
+        self.emitter.lon = round(em_lon, 6)
+
+        v1_lat, v1_lon = destination_point(area.center_lat, area.center_lon, 330.0, radius_m * 0.35)
+        u1_lat, u1_lon = destination_point(area.center_lat, area.center_lon, 125.0, radius_m * 0.42)
+        self.emitters = [
             SimEmitter(
                 emitter_id="SIM-VHF-145",
-                label="VHF Handheld (145.000 MHz)",
+                label="VHF 2m (145.000 MHz)",
                 freq_mhz=145.000,
-                lat=13.7760,
-                lon=100.4960,
+                lat=round(v1_lat, 6),
+                lon=round(v1_lon, 6),
                 moving=False,
                 noise_sigma_deg=1.8,
             ),
             SimEmitter(
                 emitter_id="SIM-UHF-433",
-                label="UHF Telemetry (433.920 MHz)",
+                label="UHF ISM (433.920 MHz)",
                 freq_mhz=433.920,
-                lat=13.7420,
-                lon=100.5460,
+                lat=round(u1_lat, 6),
+                lon=round(u1_lon, 6),
                 moving=False,
                 noise_sigma_deg=1.8,
             ),
