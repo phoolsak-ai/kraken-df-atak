@@ -270,6 +270,55 @@
     .cot-meta { color: var(--emerald); margin-bottom: 2px; }
     .empty { color: var(--muted); font-size: 12px; text-align: center; padding: 14px 6px; }
     .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+
+    .scan-bar-wrap {
+      height: 6px;
+      width: 100%;
+      background: #0a1017;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 6px 0 8px 0;
+      border: 1px solid var(--border);
+    }
+    .scan-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--cyan), var(--emerald));
+      transition: width 0.2s linear;
+    }
+    .scan-bar-fill.holding {
+      background: linear-gradient(90deg, var(--amber), var(--orange));
+    }
+    .hop-row {
+      display: grid;
+      grid-template-columns: 20px 1fr auto auto;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 7px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      border-top-color: var(--border);
+      font-size: 11px;
+    }
+    .hop-row.active-hop {
+      background: rgba(34, 211, 238, 0.12);
+      border-color: var(--cyan);
+    }
+    .hop-row.holding-hop {
+      background: rgba(249, 115, 22, 0.16);
+      border-color: var(--orange);
+    }
+    .hop-meta {
+      font-family: var(--mono);
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .icon-btn {
+      padding: 2px 6px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .icon-btn:hover { color: var(--red); border-color: var(--red); }
   </style>
 </head>
 <body>
@@ -289,6 +338,7 @@
       <input id="spacingInput" type="number" step="0.01" min="0.05" max="3.0" value="0.78" style="width:74px" title="UCA Spacing (m)" />
       <span style="font-size:11px;color:var(--muted)">m</span>
       <button class="primary" onclick="syncTune()">Sync 3 Stations</button>
+      <button id="scanToggleBtn" class="warn" onclick="toggleScanner()">Auto Scan</button>
       <button id="simToggleBtn" class="success" onclick="toggleSimulator()">Start 3-Station Sim</button>
       <button onclick="window.open('/api/v1/export.geojson','_blank')">GeoJSON</button>
     </div>
@@ -299,6 +349,7 @@
       <div id="map"></div>
       <div class="map-hud">
         <div class="hud-item">FREQ: <b id="hudFreq">145.000 MHz</b></div>
+        <div class="hud-item">SCAN: <b id="hudScan" style="color:var(--muted)">OFF</b></div>
         <div class="hud-item">STATIONS: <b id="hudStations">0</b></div>
         <div class="hud-item">TARGETS: <b id="hudTargets">0</b></div>
         <div class="hud-item">ATAK CoT TX: <b id="hudCotTx">0</b></div>
@@ -311,6 +362,7 @@
     <aside>
       <div class="tabs">
         <div class="tab active" onclick="switchTab('ops', this)">Live Ops</div>
+        <div class="tab" onclick="switchTab('scan', this)">Scanner</div>
         <div class="tab" onclick="switchTab('atak', this)">ATAK CoT</div>
         <div class="tab" onclick="switchTab('sim', this)">Simulator</div>
       </div>
@@ -333,7 +385,79 @@
         </div>
       </div>
 
-      <!-- Tab 2: ATAK CoT Config & Live XML -->
+      <!-- Tab 2: Auto Frequency Scanner / Hopping List -->
+      <div id="tab-scan" class="tab-body">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Synchronized 3-Station Scanner</span>
+            <span id="scanStateBadge" class="badge stale">STOPPED</span>
+          </div>
+          <div class="kv-grid" style="margin-bottom:4px;">
+            <div><span>ACTIVE CH:</span> <b id="scanCurLabel">--</b></div>
+            <div><span>REMAINING:</span> <b id="scanRemSec">0.0 s</b></div>
+            <div><span>ENABLED:</span> <b id="scanEnabledCnt">0 / 0</b></div>
+            <div><span>CYCLES:</span> <b id="scanCycles">0</b></div>
+          </div>
+          <div class="scan-bar-wrap"><div id="scanProgressFill" class="scan-bar-fill"></div></div>
+          <div class="btn-row" style="margin-top:4px;">
+            <button id="scanStartBtn" class="success" onclick="toggleScanner()">Start Scan</button>
+            <button onclick="skipScanChannel()">Skip Next &raquo;</button>
+            <button onclick="filterScanBand('all')" style="font-size:11px;">All</button>
+            <button onclick="filterScanBand('vhf')" style="font-size:11px;">VHF</button>
+            <button onclick="filterScanBand('uhf')" style="font-size:11px;">UHF</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Hopping List (VHF / UHF)</span>
+          </div>
+          <div id="hopList"><div class="empty">No channels in hopping list.</div></div>
+
+          <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
+            <div style="font-size:11px;color:var(--muted);margin-bottom:5px;font-weight:600;">Add Channel to Hopping List</div>
+            <div style="display:grid;grid-template-columns:1fr 90px 66px;gap:5px;margin-bottom:6px;">
+              <input type="text" id="newChLabel" placeholder="Label (e.g. VHF Ops)" />
+              <input type="number" id="newChFreq" step="0.001" placeholder="MHz" />
+              <input type="number" id="newChSpacing" step="0.01" placeholder="UCA m" title="Optional UCA spacing (m)" />
+            </div>
+            <button class="primary" style="width:100%;" onclick="addScanChannel()">+ Add Channel</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Dwell &amp; Hold-on-Signal Timing</span>
+          </div>
+          <div class="form-row">
+            <label>Dwell / Channel (sec)</label>
+            <input type="number" id="scanDwell" step="0.5" min="0.5" max="120" value="4.0" style="width:100px" />
+          </div>
+          <div class="form-row">
+            <label>Retune Settle (sec)</label>
+            <input type="number" id="scanSettle" step="0.2" min="0" max="15" value="1.0" style="width:100px" />
+          </div>
+          <div class="form-row">
+            <label><input type="checkbox" id="scanHoldEnabled" checked /> Hold on Signal Detection</label>
+          </div>
+          <div class="form-row">
+            <label>Hold / Max Hold (sec)</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="scanHoldSec" step="1" min="1" max="120" value="6.0" style="width:65px" />
+              <input type="number" id="scanMaxHoldSec" step="1" min="2" max="300" value="25.0" style="width:65px" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Lock UCA Spacing (m, opt)</label>
+            <input type="number" id="scanLockSpacing" step="0.01" min="0.05" max="3.0" placeholder="Auto 0.38&lambda;" style="width:100px" />
+          </div>
+          <div class="btn-row">
+            <button class="primary" onclick="saveScannerConfig()">Save Timing Config</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: ATAK CoT Config & Live XML -->
       <div id="tab-atak" class="tab-body">
         <div class="card">
           <div class="card-head">
@@ -390,7 +514,7 @@
         </div>
       </div>
 
-      <!-- Tab 3: Simulator Controls -->
+      <!-- Tab 4: Simulator Controls -->
       <div id="tab-sim" class="tab-body">
         <div class="card">
           <div class="card-head">
@@ -400,6 +524,12 @@
           <p style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
             Simulates 2 Fixed stations (<b>DF-ALPHA</b>, <b>DF-BRAVO</b>) + 1 Mobile vehicle station (<b>DF-CHARLIE-MOB</b>) reporting VHF/UHF bearings into the real fusion &amp; ATAK pipeline.
           </p>
+          <div class="form-row" style="background:rgba(34,211,238,0.08);padding:6px 8px;border-radius:6px;border:1px solid rgba(34,211,238,0.25);">
+            <label style="color:var(--cyan);font-weight:600;">
+              <input type="checkbox" id="simMultiMode" onchange="toggleMultiEmitter()" />
+              Multi-Emitter Scan Test (VHF 145 + UHF 433.92)
+            </label>
+          </div>
           <div class="form-row">
             <label>Emitter Freq (MHz)</label>
             <input type="number" id="simFreq" step="0.001" value="145.000" />
@@ -445,6 +575,7 @@
 
     let appState = null;
     let atakFormInitialized = false;
+    let scannerFormInitialized = false;
     let presetsLoaded = false;
 
     function switchTab(name, el) {
@@ -480,6 +611,86 @@
       return pts;
     }
 
+    function renderScanner(sc) {
+      if (!sc) return;
+      const running = !!sc.running;
+      const st = (sc.state || "stopped").toUpperCase();
+
+      // Header button + Tab button
+      const topBtn = document.getElementById("scanToggleBtn");
+      const tabBtn = document.getElementById("scanStartBtn");
+      topBtn.textContent = running ? `Stop Scan (${st})` : "Auto Scan";
+      topBtn.className = running ? "danger" : "warn";
+      tabBtn.textContent = running ? "Stop Scan" : "Start Scan";
+      tabBtn.className = running ? "danger" : "success";
+
+      // HUD badge
+      const hudScan = document.getElementById("hudScan");
+      if (running && sc.current_channel) {
+        hudScan.textContent = `${st} ${sc.current_channel.freq_mhz.toFixed(3)} (${sc.remaining_sec.toFixed(1)}s)`;
+        hudScan.style.color = st === "HOLDING" ? "var(--orange)" : (st === "SETTLING" ? "var(--amber)" : "var(--cyan)");
+      } else {
+        hudScan.textContent = "OFF";
+        hudScan.style.color = "var(--muted)";
+      }
+
+      // Status card
+      const badge = document.getElementById("scanStateBadge");
+      badge.textContent = st;
+      badge.className = "badge " + (st === "HOLDING" ? "uhf" : (st === "SCANNING" ? "vhf" : (st === "SETTLING" ? "mobile" : "stale")));
+
+      document.getElementById("scanCurLabel").textContent = sc.current_channel
+        ? `${sc.current_channel.freq_mhz.toFixed(3)} MHz`
+        : "--";
+      document.getElementById("scanRemSec").textContent = `${(sc.remaining_sec || 0).toFixed(1)} s`;
+      document.getElementById("scanEnabledCnt").textContent = `${sc.enabled_count} / ${sc.total_count}`;
+      document.getElementById("scanCycles").textContent = sc.cycles_completed || 0;
+
+      const fill = document.getElementById("scanProgressFill");
+      fill.style.width = `${sc.progress_pct || 0}%`;
+      fill.className = "scan-bar-fill" + (st === "HOLDING" ? " holding" : "");
+
+      // Sync scanner timing inputs once on load
+      if (!scannerFormInitialized && sc.config) {
+        document.getElementById("scanDwell").value = sc.config.dwell_sec;
+        document.getElementById("scanSettle").value = sc.config.settle_sec;
+        document.getElementById("scanHoldEnabled").checked = sc.config.hold_on_signal;
+        document.getElementById("scanHoldSec").value = sc.config.hold_sec;
+        document.getElementById("scanMaxHoldSec").value = sc.config.max_hold_sec;
+        document.getElementById("scanLockSpacing").value = sc.config.lock_ant_spacing_m || "";
+        scannerFormInitialized = true;
+      }
+
+      // Render Hopping List
+      const channels = (sc.config && sc.config.channels) || [];
+      const hopList = document.getElementById("hopList");
+      if (!channels.length) {
+        hopList.innerHTML = '<div class="empty">No channels in hopping list.</div>';
+        return;
+      }
+      hopList.innerHTML = channels.map(ch => {
+        const isCurrent = running && sc.current_channel_id === ch.channel_id;
+        const rowCls = isCurrent ? (st === "HOLDING" ? "hop-row holding-hop" : "hop-row active-hop") : "hop-row";
+        const band = (ch.band || (ch.freq_mhz < 300 ? "VHF" : "UHF")).toLowerCase();
+        const spacing = ch.ant_spacing_m ? `${ch.ant_spacing_m.toFixed(2)}m` : "auto";
+        return `
+          <div class="${rowCls}">
+            <input type="checkbox" ${ch.enabled ? "checked" : ""} onchange="toggleScanChannel('${ch.channel_id}', this.checked)" />
+            <div>
+              <div style="font-weight:600;color:${ch.enabled ? "var(--text)" : "var(--muted)"};">
+                <span class="badge ${band}" style="margin-right:4px;">${band.toUpperCase()}</span>
+                ${ch.label}
+              </div>
+              <div class="hop-meta">${ch.freq_mhz.toFixed(4)} MHz &bull; UCA ${spacing}</div>
+            </div>
+            <span class="hop-meta" title="Detected hits" style="color:${ch.hit_count > 0 ? "var(--amber)" : "var(--muted)"}">
+              ${ch.hit_count} hits
+            </span>
+            <button class="icon-btn" onclick="deleteScanChannel('${ch.channel_id}')" title="Remove">&times;</button>
+          </div>`;
+      }).join("");
+    }
+
     function renderState(state) {
       appState = state;
 
@@ -509,14 +720,20 @@
       document.getElementById("hudTargets").textContent = state.tracks.length;
       document.getElementById("hudCotTx").textContent = state.atak_status.packets_sent;
 
+      // Render Scanner UI
+      renderScanner(state.scanner);
+
       const simRunning = state.simulator && state.simulator.running;
       const simBtn = document.getElementById("simToggleBtn");
       simBtn.textContent = simRunning ? "Stop Simulator" : "Start 3-Station Sim";
       simBtn.className = simRunning ? "danger" : "success";
-      document.getElementById("hudSimHint").style.display = simRunning ? "block" : "none";
+      document.getElementById("hudSimHint").style.display = simRunning && !state.simulator.multi_emitter_mode ? "block" : "none";
       const simBadge = document.getElementById("simBadge");
       simBadge.textContent = simRunning ? "RUNNING" : "STOPPED";
       simBadge.className = "badge " + (simRunning ? "fixed" : "stale");
+      if (state.simulator) {
+        document.getElementById("simMultiMode").checked = !!state.simulator.multi_emitter_mode;
+      }
 
       // Sync ATAK form once on load
       if (!atakFormInitialized && state.atak_config) {
@@ -654,22 +871,26 @@
       }).join("");
       document.getElementById("targetsList").innerHTML = trkHtml || '<div class="empty">Waiting for 2+ intersecting station bearings...</div>';
 
-      // Show true simulated emitter crosshair when simulator is active
-      if (simRunning && state.simulator.emitter) {
-        const e = state.simulator.emitter;
-        L.circleMarker([e.lat, e.lon], {
-          radius: 5,
-          color: "#a855f7",
-          weight: 2,
-          fillColor: "#a855f7",
-          fillOpacity: 0.35,
-        }).bindTooltip(`SIM GROUND TRUTH (${e.freq_mhz.toFixed(3)} MHz)`).addTo(layerSimTruth);
+      // Show true simulated emitter crosshair(s) when simulator is active
+      if (simRunning && state.simulator) {
+        const truthList = state.simulator.multi_emitter_mode
+          ? (state.simulator.emitters || [])
+          : (state.simulator.emitter ? [state.simulator.emitter] : []);
+        truthList.forEach(e => {
+          L.circleMarker([e.lat, e.lon], {
+            radius: 5,
+            color: "#a855f7",
+            weight: 2,
+            fillColor: "#a855f7",
+            fillOpacity: 0.35,
+          }).bindTooltip(`SIM TRUTH: ${e.label || e.emitter_id} (${e.freq_mhz.toFixed(3)} MHz)`).addTo(layerSimTruth);
+        });
       }
     }
 
-    // Click map to move simulated emitter when running
+    // Click map to move simulated emitter when running in single-emitter mode
     map.on("click", async (ev) => {
-      if (!appState || !appState.simulator || !appState.simulator.running) return;
+      if (!appState || !appState.simulator || !appState.simulator.running || appState.simulator.multi_emitter_mode) return;
       const e = { ...appState.simulator.emitter, lat: Number(ev.latlng.lat.toFixed(6)), lon: Number(ev.latlng.lng.toFixed(6)) };
       await fetch("/api/v1/simulator/emitter", {
         method: "POST",
@@ -688,13 +909,91 @@
       });
     }
 
+    // --- Scanner Actions ---
+    async function toggleScanner() {
+      const running = appState && appState.scanner && appState.scanner.running;
+      await fetch(running ? "/api/v1/scanner/stop" : "/api/v1/scanner/start", { method: "POST" });
+    }
+
+    async function skipScanChannel() {
+      await fetch("/api/v1/scanner/next", { method: "POST" });
+    }
+
+    async function filterScanBand(mode) {
+      await fetch(`/api/v1/scanner/filter/${mode}`, { method: "POST" });
+    }
+
+    async function toggleScanChannel(channelId, enabled) {
+      await fetch(`/api/v1/scanner/channels/${encodeURIComponent(channelId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+    }
+
+    async function deleteScanChannel(channelId) {
+      await fetch(`/api/v1/scanner/channels/${encodeURIComponent(channelId)}`, { method: "DELETE" });
+    }
+
+    async function addScanChannel() {
+      const label = document.getElementById("newChLabel").value.trim();
+      const freq = parseFloat(document.getElementById("newChFreq").value);
+      const spacingRaw = document.getElementById("newChSpacing").value.trim();
+      if (!freq || isNaN(freq)) return;
+      const payload = {
+        label: label || `${freq.toFixed(3)} MHz`,
+        freq_mhz: freq,
+        ant_spacing_m: spacingRaw ? parseFloat(spacingRaw) : null,
+        enabled: true,
+      };
+      await fetch("/api/v1/scanner/channels", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      document.getElementById("newChLabel").value = "";
+      document.getElementById("newChFreq").value = "";
+      document.getElementById("newChSpacing").value = "";
+    }
+
+    async function saveScannerConfig() {
+      const base = (appState && appState.scanner && appState.scanner.config) ? appState.scanner.config : {};
+      const lockRaw = document.getElementById("scanLockSpacing").value.trim();
+      const payload = {
+        ...base,
+        dwell_sec: parseFloat(document.getElementById("scanDwell").value) || 4.0,
+        settle_sec: parseFloat(document.getElementById("scanSettle").value) || 0.0,
+        hold_on_signal: document.getElementById("scanHoldEnabled").checked,
+        hold_sec: parseFloat(document.getElementById("scanHoldSec").value) || 6.0,
+        max_hold_sec: parseFloat(document.getElementById("scanMaxHoldSec").value) || 25.0,
+        lock_ant_spacing_m: lockRaw ? parseFloat(lockRaw) : null,
+      };
+      await fetch("/api/v1/scanner/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    }
+
     async function toggleSimulator() {
       const running = appState && appState.simulator && appState.simulator.running;
       const url = running ? "/api/v1/simulator/stop" : "/api/v1/simulator/start";
       await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ freq_mhz: parseFloat(document.getElementById("freqInput").value) }),
+        body: JSON.stringify({
+          freq_mhz: parseFloat(document.getElementById("freqInput").value),
+          multi_emitter_mode: document.getElementById("simMultiMode").checked,
+        }),
+      });
+    }
+
+    async function toggleMultiEmitter() {
+      const enabled = document.getElementById("simMultiMode").checked;
+      await fetch("/api/v1/simulator/multi-emitter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
       });
     }
 

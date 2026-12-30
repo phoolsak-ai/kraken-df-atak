@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import yaml
 
-from kraken_df.models import BandType, FrequencyProfile, ServerAppConfig
+from kraken_df.models import BandType, FrequencyProfile, ScanChannel, ServerAppConfig
 
 
 DEFAULT_VHF_UHF_PRESETS: list[FrequencyProfile] = [
@@ -40,7 +40,7 @@ DEFAULT_VHF_UHF_PRESETS: list[FrequencyProfile] = [
         vfo_bw_khz=12.5,
     ),
     FrequencyProfile(
-        name="VHF/UHF Dual-Use Compromised UCA (145 MHz / 433 MHz)",
+        name="VHF/UHF Dual-Use Compromised UCA (245.500 MHz)",
         band=BandType.VHF,
         freq_mhz=245.500,
         ant_spacing_m=0.30,
@@ -78,6 +78,23 @@ DEFAULT_VHF_UHF_PRESETS: list[FrequencyProfile] = [
 ]
 
 
+def default_scan_channels() -> list[ScanChannel]:
+    return [
+        ScanChannel(
+            channel_id=f"ch-{idx + 1}",
+            label=p.name.split(" (")[0],
+            freq_mhz=p.freq_mhz,
+            band=p.band,
+            ant_spacing_m=p.ant_spacing_m,
+            gain_db=p.gain_db,
+            squelch_db=p.squelch_db,
+            vfo_bw_khz=p.vfo_bw_khz,
+            enabled=True,
+        )
+        for idx, p in enumerate(DEFAULT_VHF_UHF_PRESETS)
+    ]
+
+
 def load_yaml(path: str | Path) -> dict[str, Any]:
     file_path = Path(path)
     if not file_path.exists():
@@ -93,4 +110,6 @@ def load_server_config(config_path: Optional[str] = None) -> ServerAppConfig:
     cfg = ServerAppConfig(**raw)
     if not cfg.presets:
         cfg.presets = list(DEFAULT_VHF_UHF_PRESETS)
+    if not cfg.scanner.channels:
+        cfg.scanner.channels = default_scan_channels()
     return cfg

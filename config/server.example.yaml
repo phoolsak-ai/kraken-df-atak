@@ -51,3 +51,45 @@ atak:
   target_stale_sec: 45
   station_stale_sec: 60
   min_publish_interval_sec: 1.0
+
+scanner:
+  dwell_sec: 4.0             # Seconds to listen on each channel
+  settle_sec: 1.0            # Hardware retune / phase settle grace window
+  hold_on_signal: true       # Hold on channel when an emitter is detected
+  hold_sec: 6.0              # Extra hold after last hit so 3 stations lock a clean fix
+  max_hold_sec: 25.0         # Maximum hold before moving to next channel
+  min_hold_confidence: 2.0
+  min_hold_power_db: -82.0
+  lock_ant_spacing_m: null   # Set e.g. 0.30 if all 3 stations use one fixed VHF/UHF UCA array
+  channels:
+    - channel_id: "vhf-145"
+      label: "VHF Amateur 2m"
+      freq_mhz: 145.000
+      ant_spacing_m: 0.78
+      enabled: true
+    - channel_id: "vhf-152"
+      label: "VHF Rescue"
+      freq_mhz: 152.000
+      ant_spacing_m: 0.75
+      enabled: true
+    - channel_id: "vhf-168"
+      label: "VHF High Band"
+      freq_mhz: 168.275
+      ant_spacing_m: 0.68
+      enabled: true
+    - channel_id: "uhf-433"
+      label: "UHF ISM 433"
+      freq_mhz: 433.920
+      ant_spacing_m: 0.26
+      enabled: true
+    - channel_id: "uhf-446"
+      label: "UHF PMR 446"
+      freq_mhz: 446.006
+      ant_spacing_m: 0.25
+      enabled: true
+    - channel_id: "uhf-462"
+      label: "UHF Tactical 462"
+      freq_mhz: 462.5625
+      ant_spacing_m: 0.24
+      enabled: true
+

@@ -285,12 +285,79 @@ class FusionConfig(BaseModel):
     cluster_radius_km: float = Field(default=5.0, ge=0.1, le=100.0)
 
 
+class ScannerState(str, Enum):
+    STOPPED = "stopped"
+    SETTLING = "settling"
+    SCANNING = "scanning"
+    HOLDING = "holding"
+
+
+class ScanChannel(BaseModel):
+    """Single VHF/UHF channel entry in the synchronized 3-station hopping list."""
+
+    channel_id: str
+    label: str
+    freq_mhz: float = Field(..., gt=24.0, lt=1766.0)
+    band: Optional[BandType] = None
+    ant_spacing_m: Optional[float] = Field(default=None, gt=0.02, lt=5.0)
+    gain_db: Optional[float] = Field(default=None, ge=0.0, le=49.6)
+    squelch_db: Optional[float] = None
+    vfo_bw_khz: Optional[float] = Field(default=None, gt=1.0, le=2400.0)
+    dwell_sec: Optional[float] = Field(default=None, ge=0.2, le=120.0)
+    enabled: bool = True
+    hit_count: int = 0
+    last_hit: Optional[datetime] = None
+
+
+class ScannerConfig(BaseModel):
+    """Configuration for synchronized 3-station Auto Frequency Scanner / Hopping List."""
+
+    dwell_sec: float = Field(
+        default=4.0,
+        ge=0.2,
+        le=120.0,
+        description="Default dwell time per channel in seconds",
+    )
+    settle_sec: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=15.0,
+        description="Grace time after tuning for KrakenSDR hardware settle / phase re-cal",
+    )
+    hold_on_signal: bool = Field(
+        default=True,
+        description="Hold on current channel when a valid emitter signal is detected",
+    )
+    hold_sec: float = Field(
+        default=6.0,
+        ge=0.5,
+        le=120.0,
+        description="Additional dwell hold after last detected hit on the active channel",
+    )
+    max_hold_sec: float = Field(
+        default=25.0,
+        ge=1.0,
+        le=300.0,
+        description="Maximum total hold duration before advancing to next channel",
+    )
+    min_hold_confidence: float = Field(default=2.0, ge=0.0)
+    min_hold_power_db: float = Field(default=-82.0)
+    lock_ant_spacing_m: Optional[float] = Field(
+        default=None,
+        gt=0.02,
+        lt=5.0,
+        description="Optional fixed UCA spacing override when scanning VHF+UHF on one physical array",
+    )
+    channels: list[ScanChannel] = Field(default_factory=list)
+
+
 class ServerAppConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8080
     db_path: str = "data/kraken_df.db"
     fusion: FusionConfig = Field(default_factory=FusionConfig)
     atak: AtakTransportConfig = Field(default_factory=AtakTransportConfig)
+    scanner: ScannerConfig = Field(default_factory=ScannerConfig)
     presets: list[FrequencyProfile] = Field(default_factory=list)
     extra: dict[str, Any] = Field(default_factory=dict)
 

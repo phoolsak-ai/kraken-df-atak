@@ -97,13 +97,44 @@ class RFSimulator:
             noise_sigma_deg=2.0,
         )
 
+        # Multi-emitter scenario for testing Auto Frequency Scanner across VHF + UHF
+        self.multi_emitter_mode: bool = False
+        self.emitters: list[SimEmitter] = [
+            SimEmitter(
+                emitter_id="SIM-VHF-145",
+                label="VHF Handheld (145.000 MHz)",
+                freq_mhz=145.000,
+                lat=13.7760,
+                lon=100.4960,
+                moving=False,
+                noise_sigma_deg=1.8,
+            ),
+            SimEmitter(
+                emitter_id="SIM-UHF-433",
+                label="UHF Telemetry (433.920 MHz)",
+                freq_mhz=433.920,
+                lat=13.7420,
+                lon=100.5460,
+                moving=False,
+                noise_sigma_deg=1.8,
+            ),
+        ]
+
     def set_tuned_frequency(self, freq_mhz: float, ant_spacing_m: Optional[float] = None) -> None:
         self.tuned_freq_mhz = freq_mhz
         self.ant_spacing_m = ant_spacing_m or recommended_uca_spacing_m(freq_mhz)
-        # Keep simulated emitter synced so operator immediately sees VHF or UHF target
-        self.emitter.freq_mhz = freq_mhz
-        band = "VHF" if freq_mhz < 300.0 else "UHF"
-        self.emitter.label = f"{band} Target ({freq_mhz:.3f} MHz)"
+        if not self.multi_emitter_mode:
+            # Keep single simulated emitter synced so manual tuning immediately shows a target
+            self.emitter.freq_mhz = freq_mhz
+            band = "VHF" if freq_mhz < 300.0 else "UHF"
+            self.emitter.label = f"{band} Target ({freq_mhz:.3f} MHz)"
+
+    def set_multi_emitter_mode(
+        self, enabled: bool, emitters: Optional[list[SimEmitter]] = None
+    ) -> None:
+        self.multi_emitter_mode = enabled
+        if emitters is not None:
+            self.emitters = emitters
 
     def update_emitter(self, emitter: SimEmitter) -> None:
         self.emitter = emitter
@@ -125,6 +156,14 @@ class RFSimulator:
                 pass
             self._task = None
 
+    def _active_emitter(self) -> Optional[SimEmitter]:
+        if not self.multi_emitter_mode:
+            return self.emitter
+        for em in self.emitters:
+            if abs(em.freq_mhz - self.tuned_freq_mhz) <= 0.05:
+                return em
+        return None
+
     def _step_kinematics(self, dt: float) -> None:
         # Move mobile station(s) along a smooth patrol loop
         for st in self.stations:
@@ -140,39 +179,45 @@ class RFSimulator:
                 st.heading_deg = (st.orbit_angle_deg + 90.0) % 360.0
                 st.lat, st.lon = round(new_lat, 6), round(new_lon, 6)
 
-        # Optionally move emitter
-        if self.emitter.moving and self.emitter.speed_mps > 0:
-            new_lat, new_lon = destination_point(
-                self.emitter.lat,
-                self.emitter.lon,
-                self.emitter.course_deg,
-                self.emitter.speed_mps * dt,
-            )
-            self.emitter.lat = round(new_lat, 6)
-            self.emitter.lon = round(new_lon, 6)
-            # Gentle meandering turn
-            self.emitter.course_deg = (self.emitter.course_deg + 4.0 * dt) % 360.0
+        # Optionally move active emitter(s)
+        emitters_to_move = self.emitters if self.multi_emitter_mode else [self.emitter]
+        for em in emitters_to_move:
+            if em.moving and em.speed_mps > 0:
+                new_lat, new_lon = destination_point(
+                    em.lat,
+                    em.lon,
+                    em.course_deg,
+                    em.speed_mps * dt,
+                )
+                em.lat = round(new_lat, 6)
+                em.lon = round(new_lon, 6)
+                em.course_deg = (em.course_deg + 4.0 * dt) % 360.0
 
     async def step_once(self) -> list[BearingReport]:
         """Generate one synchronized batch of 3 station bearings and emit them."""
         self._step_kinematics(self.tick_sec)
+        active = self._active_emitter()
+        if active is None:
+            # Quiet channel in multi-emitter scan mode (below squelch)
+            return []
+
         now = datetime.now(timezone.utc)
         reports: list[BearingReport] = []
 
         for st in self.stations:
-            true_az = initial_bearing_deg(st.lat, st.lon, self.emitter.lat, self.emitter.lon)
-            dist_m = max(haversine_m(st.lat, st.lon, self.emitter.lat, self.emitter.lon), 50.0)
+            true_az = initial_bearing_deg(st.lat, st.lon, active.lat, active.lon)
+            dist_m = max(haversine_m(st.lat, st.lon, active.lat, active.lon), 50.0)
 
             # Simple free-space-inspired received power estimate
-            fspl_db = 20.0 * math.log10(dist_m / 1000.0) + 20.0 * math.log10(self.emitter.freq_mhz) + 32.44
-            rx_power_db = max(-92.0, min(-12.0, self.emitter.tx_power_dbm - fspl_db + 28.0 + random.gauss(0, 1.2)))
+            fspl_db = 20.0 * math.log10(dist_m / 1000.0) + 20.0 * math.log10(active.freq_mhz) + 32.44
+            rx_power_db = max(-92.0, min(-12.0, active.tx_power_dbm - fspl_db + 28.0 + random.gauss(0, 1.2)))
 
             # Bearing noise + optional simulated multipath on one station
-            noise = random.gauss(0.0, self.emitter.noise_sigma_deg)
+            noise = random.gauss(0.0, active.noise_sigma_deg)
             bias = 0.0
             confidence = max(1.8, min(14.0, 11.0 - (dist_m / 6000.0) + random.gauss(0, 0.8)))
-            if self.emitter.multipath_station_id == st.station_id:
-                bias = self.emitter.multipath_bias_deg
+            if active.multipath_station_id == st.station_id:
+                bias = active.multipath_bias_deg
                 confidence = max(1.8, confidence * 0.45)
 
             measured_true = wrap_angle_360(true_az + noise + bias)
@@ -188,7 +233,7 @@ class RFSimulator:
                 alt_m=15.0,
                 heading_deg=round(st.heading_deg, 1),
                 speed_mps=st.speed_mps if st.mode == StationMode.MOBILE else 0.0,
-                freq_mhz=round(self.emitter.freq_mhz, 4),
+                freq_mhz=round(active.freq_mhz, 4),
                 doa_relative_deg=round(doa_rel, 2),
                 true_bearing_deg=round(measured_true, 2),
                 confidence=round(confidence, 2),
@@ -215,6 +260,8 @@ class RFSimulator:
             "running": self.running,
             "tuned_freq_mhz": self.tuned_freq_mhz,
             "ant_spacing_m": self.ant_spacing_m,
+            "multi_emitter_mode": self.multi_emitter_mode,
             "emitter": self.emitter.model_dump(),
+            "emitters": [e.model_dump() for e in self.emitters],
             "stations": [s.model_dump() for s in self.stations],
         }

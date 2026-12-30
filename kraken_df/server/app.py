@@ -21,6 +21,7 @@ from kraken_df.models import (
     AtakTransportConfig,
     BearingReport,
     FusionConfig,
+    ScannerConfig,
     ServerAppConfig,
     StationMode,
     StationStatus,
@@ -28,6 +29,7 @@ from kraken_df.models import (
     TrackState,
     recommended_uca_spacing_m,
 )
+from kraken_df.server.scanner import SynchronizedScanner
 from kraken_df.server.storage import DetectionStore
 from kraken_df.simulator.engine import RFSimulator, SimEmitter
 
@@ -35,8 +37,37 @@ logger = logging.getLogger("kraken_df.server")
 WEB_INDEX_PATH = Path(__file__).resolve().parent.parent / "web" / "index.html"
 
 
+class ChannelCreateRequest(BaseModel):
+    label: str
+    freq_mhz: float
+    ant_spacing_m: Optional[float] = None
+    dwell_sec: Optional[float] = None
+    gain_db: Optional[float] = None
+    squelch_db: Optional[float] = None
+    vfo_bw_khz: Optional[float] = None
+    enabled: bool = True
+
+
+class ChannelPatchRequest(BaseModel):
+    label: Optional[str] = None
+    freq_mhz: Optional[float] = None
+    ant_spacing_m: Optional[float] = None
+    dwell_sec: Optional[float] = None
+    enabled: Optional[bool] = None
+
+
+class SimStartRequest(BaseModel):
+    freq_mhz: Optional[float] = None
+    multi_emitter_mode: Optional[bool] = None
+
+
+class SimMultiEmitterRequest(BaseModel):
+    enabled: bool
+    emitters: Optional[list[SimEmitter]] = None
+
+
 class HubState:
-    """Central runtime state coordinating stations, fusion tracker, ATAK publisher, and dashboards."""
+    """Central runtime state coordinating stations, fusion tracker, ATAK publisher, scanner, and dashboards."""
 
     def __init__(self, config: Optional[ServerAppConfig] = None) -> None:
         self.config = config or load_server_config()
@@ -56,12 +87,18 @@ class HubState:
         self.station_sockets: dict[str, WebSocket] = {}
         self.dashboard_sockets: set[WebSocket] = set()
         self.simulator = RFSimulator(on_bearing=self.handle_bearing)
+        self.scanner = SynchronizedScanner(
+            config=self.config.scanner,
+            on_tune=self._scanner_tune,
+            on_state_change=self.broadcast_dashboard_state,
+        )
         self._maintenance_task: Optional[asyncio.Task[None]] = None
 
     async def start(self) -> None:
         self._maintenance_task = asyncio.create_task(self._maintenance_loop())
 
     async def stop(self) -> None:
+        await self.scanner.stop()
         await self.simulator.stop()
         if self._maintenance_task:
             self._maintenance_task.cancel()
@@ -71,6 +108,9 @@ class HubState:
                 pass
         await self.atak.close()
         self.store.close()
+
+    async def _scanner_tune(self, cmd: StationTuneCommand) -> dict[str, Any]:
+        return await self.broadcast_tune(cmd, from_scanner=True)
 
     async def _maintenance_loop(self) -> None:
         while True:
@@ -84,12 +124,26 @@ class HubState:
             await asyncio.sleep(2.0)
 
     async def handle_bearing(self, report: BearingReport) -> Optional[dict[str, Any]]:
-        """Process incoming BearingReport from a KrakenSDR node, fuse, publish to ATAK, notify UI."""
+        """Process incoming BearingReport from a KrakenSDR node, fuse, notify scanner, publish to ATAK."""
+        # During synchronized scanning, ignore stale bearings left over from a previous frequency hop
+        if self.scanner.running and (
+            abs(report.freq_mhz - self.active_freq_mhz) > self.tracker.config.freq_tolerance_mhz
+        ):
+            return None
+
         track = self.tracker.ingest_bearing(report)
 
         station = self.tracker.stations.get(report.station_id)
         if station is not None:
             await self.atak.publish_station(station)
+
+        if self.scanner.running:
+            self.scanner.notify_signal(
+                freq_mhz=report.freq_mhz,
+                confidence=report.confidence,
+                power_db=report.power_db,
+                freq_tolerance_mhz=self.tracker.config.freq_tolerance_mhz,
+            )
 
         if track is not None:
             if track.state == TrackState.CONFIRMED:
@@ -99,8 +153,13 @@ class HubState:
         await self.broadcast_dashboard_state()
         return track.model_dump(mode="json") if track else None
 
-    async def broadcast_tune(self, cmd: StationTuneCommand) -> dict[str, Any]:
+    async def broadcast_tune(
+        self, cmd: StationTuneCommand, from_scanner: bool = False
+    ) -> dict[str, Any]:
         """Broadcast synchronized VHF/UHF frequency & UCA spacing command to all Edge stations."""
+        if not from_scanner and self.scanner.running:
+            await self.scanner.stop()
+
         if cmd.ant_spacing_m is None:
             cmd.ant_spacing_m = recommended_uca_spacing_m(cmd.freq_mhz)
 
@@ -143,6 +202,7 @@ class HubState:
             "atak_config": self.atak.config.model_dump(mode="json"),
             "atak_status": self.atak.status_summary(),
             "recent_cot": list(self.atak.recent_cot)[:12],
+            "scanner": self.scanner.state_dict(),
             "simulator": self.simulator.state_dict(),
         }
 
@@ -263,12 +323,77 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
             headers={"Content-Disposition": 'attachment; filename="kraken_df_targets.geojson"'},
         )
 
-    # --- Built-in 3-Station Simulator Endpoints ---
-    class SimStartRequest(BaseModel):
-        freq_mhz: Optional[float] = None
+    # --- Auto Frequency Scanner / Hopping List Endpoints ---
+    @application.get("/api/v1/scanner")
+    async def get_scanner_state() -> dict[str, Any]:
+        return hub.scanner.state_dict()
 
+    @application.post("/api/v1/scanner/start")
+    async def start_scanner() -> dict[str, Any]:
+        ok = await hub.scanner.start()
+        if not ok:
+            raise HTTPException(status_code=400, detail="No enabled channels in hopping list")
+        return hub.scanner.state_dict()
+
+    @application.post("/api/v1/scanner/stop")
+    async def stop_scanner() -> dict[str, Any]:
+        await hub.scanner.stop()
+        return hub.scanner.state_dict()
+
+    @application.post("/api/v1/scanner/next")
+    async def skip_scanner_channel() -> dict[str, Any]:
+        await hub.scanner.step_next()
+        return hub.scanner.state_dict()
+
+    @application.put("/api/v1/scanner/config")
+    async def update_scanner_config(cfg: ScannerConfig) -> dict[str, Any]:
+        hub.scanner.update_config(cfg)
+        await hub.broadcast_dashboard_state()
+        return hub.scanner.state_dict()
+
+    @application.post("/api/v1/scanner/channels")
+    async def add_scanner_channel(req: ChannelCreateRequest) -> dict[str, Any]:
+        ch = hub.scanner.add_channel(
+            label=req.label,
+            freq_mhz=req.freq_mhz,
+            ant_spacing_m=req.ant_spacing_m,
+            dwell_sec=req.dwell_sec,
+            gain_db=req.gain_db,
+            squelch_db=req.squelch_db,
+            vfo_bw_khz=req.vfo_bw_khz,
+            enabled=req.enabled,
+        )
+        await hub.broadcast_dashboard_state()
+        return {"channel": ch.model_dump(mode="json"), "scanner": hub.scanner.state_dict()}
+
+    @application.patch("/api/v1/scanner/channels/{channel_id}")
+    async def patch_scanner_channel(channel_id: str, req: ChannelPatchRequest) -> dict[str, Any]:
+        updated = hub.scanner.update_channel(channel_id, req.model_dump(exclude_unset=True))
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Channel not found")
+        await hub.broadcast_dashboard_state()
+        return {"channel": updated.model_dump(mode="json"), "scanner": hub.scanner.state_dict()}
+
+    @application.delete("/api/v1/scanner/channels/{channel_id}")
+    async def delete_scanner_channel(channel_id: str) -> dict[str, Any]:
+        if not hub.scanner.remove_channel(channel_id):
+            raise HTTPException(status_code=404, detail="Channel not found")
+        await hub.broadcast_dashboard_state()
+        return hub.scanner.state_dict()
+
+    @application.post("/api/v1/scanner/filter/{band_mode}")
+    async def filter_scanner_band(band_mode: str) -> dict[str, Any]:
+        if band_mode.lower() not in {"all", "vhf", "uhf"}:
+            raise HTTPException(status_code=400, detail="band_mode must be all, vhf, or uhf")
+        hub.scanner.apply_band_filter(band_mode)
+        await hub.broadcast_dashboard_state()
+        return hub.scanner.state_dict()
+
+    # --- Built-in 3-Station Simulator Endpoints ---
     @application.post("/api/v1/simulator/start")
     async def start_simulator(req: Optional[SimStartRequest] = None) -> dict[str, Any]:
+        if req and req.multi_emitter_mode is not None:
+            hub.simulator.set_multi_emitter_mode(req.multi_emitter_mode)
         if req and req.freq_mhz:
             hub.simulator.set_tuned_frequency(req.freq_mhz)
             hub.active_freq_mhz = req.freq_mhz
@@ -279,6 +404,12 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
     @application.post("/api/v1/simulator/stop")
     async def stop_simulator() -> dict[str, Any]:
         await hub.simulator.stop()
+        await hub.broadcast_dashboard_state()
+        return hub.simulator.state_dict()
+
+    @application.post("/api/v1/simulator/multi-emitter")
+    async def set_simulator_multi_emitter(req: SimMultiEmitterRequest) -> dict[str, Any]:
+        hub.simulator.set_multi_emitter_mode(req.enabled, req.emitters)
         await hub.broadcast_dashboard_state()
         return hub.simulator.state_dict()
 

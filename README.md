@@ -74,7 +74,18 @@ KrakenSDR ใช้สายอากาศแบบวงกลม 5 ต้น 
 | **UHF** | 433.920 MHz | 0.69 m | ~0.26 m |
 | **UHF Tactical** | 462.5625 MHz | 0.65 m | ~0.24 m |
 
-> **เคล็ดลับ:** เมื่อสั่งเปลี่ยนความถี่ผ่านปุ่ม **Sync 3 Stations** บน Web Dashboard ระบบจะคำนวณและส่งค่า `ant_spacing_meters` ไปอัปเดต `_share/settings.json` ของ `krakensdr_doa` ทั้ง 3 สถานีให้อัตโนมัติ
+> **เคล็ดลับ:** เมื่อสั่งเปลี่ยนความถี่ผ่านปุ่ม **Sync 3 Stations** หรือเปิด **Auto Frequency Scanner** บน Web Dashboard ระบบจะคำนวณและส่งค่า `ant_spacing_meters` ไปอัปเดต `_share/settings.json` ของ `krakensdr_doa` ทั้ง 3 สถานีให้อัตโนมัติ
+
+---
+
+## ระบบ Auto Frequency Scanner / Hopping List (สแกนวน 3 สถานีพร้อมกัน)
+
+ควบคุมได้จากแท็บ **Scanner** บน Web Dashboard หรือกำหนดล่วงหน้าใน `config/server.example.yaml` (`scanner:`):
+- **Synchronized Hopping:** เซิร์ฟเวอร์กลางสั่งจูนความถี่ + `ant_spacing_meters` ให้สถานีทั้ง 3 จุดกระโดดไปยังช่อง VHF/UHF เดียวกันพร้อมกันตามลำดับ
+- **Retune Settle Window (`settle_sec`):** หน่วงเวลาสั้นๆ หลังสลับความถี่เพื่อให้ KrakenSDR รีจูนและปรับเฟสเรียบร้อยก่อนเริ่มจับสัญญาณ
+- **Hold-on-Signal (`hold_on_signal`):** เมื่อพบสัญญาณบนช่องที่กำลังสแกน ระบบจะหยุดค้าง (`HOLDING`) ตามเวลา `hold_sec` (สูงสุดไม่เกิน `max_hold_sec`) เพื่อให้ทั้ง 3 สถานีตัดพิกัดและส่งเป้าหมายเข้า ATAK ให้แม่นยำก่อนเลื่อนไปช่องถัดไป
+- **Lock UCA Spacing (`lock_ant_spacing_m`):** กรณีติดตั้งสายอากาศชุดเดียวแบบประนีประนอม (เช่น `0.30 m`) สามารถล็อกค่านี้ไว้ขณะสแกนข้ามย่าน VHF+UHF ได้
+- **Multi-Emitter Scan Simulator:** เปิดโหมด *Multi-Emitter Scan Test* ในแท็บ Simulator แล้วกด **Auto Scan** เพื่อทดสอบการสแกนพบเป้าหมายทั้งย่าน VHF (`145.000 MHz`) และ UHF (`433.920 MHz`) ข้ามช่องได้ทันที
 
 ---
 
