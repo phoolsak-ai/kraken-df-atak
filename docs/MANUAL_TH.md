@@ -1,0 +1,356 @@
+# คู่มือการติดตั้งและใช้งานภาคสนาม
+## ระบบดักรับและหาพิกัดคลื่นวิทยุ VHF/UHF แบบกระจาย 3 สถานีด้วย KrakenSDR พร้อมเชื่อมต่อ ATAK
+
+**Repository:** `https://github.com/phoolsak-ai/kraken-df-atak`
+
+---
+
+## สารบัญ
+1. [ภาพรวมระบบและสถาปัตยกรรม](#1-ภาพรวมระบบและสถาปัตยกรรม)
+2. [ฮาร์ดแวร์ การจัดวาง 3 สถานี และสายอากาศ VHF/UHF](#2-ฮาร์ดแวร์-การจัดวาง-3-สถานี-และสายอากาศ-vhfuhf)
+3. [การเชื่อมต่อเครือข่ายและพอร์ตที่ใช้งาน](#3-การเชื่อมต่อเครือข่ายและพอร์ตที่ใช้งาน)
+4. [การติดตั้งฝั่งเซิร์ฟเวอร์กลาง (Central Server)](#4-การติดตั้งฝั่งเซิร์ฟเวอร์กลาง-central-server)
+5. [การติดตั้งฝั่งสถานี KrakenSDR ทั้ง 3 จุด (Raspberry Pi)](#5-การติดตั้งฝั่งสถานี-krakensdr-ทั้ง-3-จุด-raspberry-pi)
+6. [การซิงค์เวลาด้วย GPS + Chrony (รองรับงานออฟไลน์)](#6-การซิงค์เวลาด้วย-gps--chrony-รองรับงานออฟไลน์)
+7. [การคาริเบรตมุมทิศเสาอากาศก่อนออกงานจริง](#7-การคาริเบรตมุมทิศเสาอากาศก่อนออกงานจริง)
+8. [การเชื่อมต่อเข้า ATAK / WinTAK / TAK Server](#8-การเชื่อมต่อเข้า-atak--wintak--tak-server)
+9. [คู่มือการใช้งาน Web Dashboard และ Auto Frequency Scanner](#9-คู่มือการใช้งาน-web-dashboard-และ-auto-frequency-scanner)
+10. [การทดสอบระบบก่อนออกภาคสนามด้วย 3-Station Simulator](#10-การทดสอบระบบก่อนออกภาคสนามด้วย-3-station-simulator)
+11. [การแก้ไขปัญหาที่พบบ่อยภาคสนาม (Troubleshooting)](#11-การแก้ไขปัญหาที่พบบ่อยภาคสนาม-troubleshooting)
+
+---
+
+## 1. ภาพรวมระบบและสถาปัตยกรรม
+
+ระบบประกอบด้วย 3 ส่วนหลักที่ทำงานร่วมกันแบบเรียลไทม์:
+
+```
+┌───────────────────────────┐  ┌───────────────────────────┐  ┌───────────────────────────┐
+│ สถานีที่ 1 (DF-ALPHA)     │  │ สถานีที่ 2 (DF-BRAVO)     │  │ สถานีที่ 3 (DF-CHARLIE)   │
+│ KrakenSDR + 5x UCA Antenna│  │ KrakenSDR + 5x UCA Antenna│  │ KrakenSDR + 5x UCA Antenna│
+│ Raspberry Pi + GPS/Chrony │  │ Raspberry Pi + GPS/Chrony │  │ Raspberry Pi + GPS/Chrony │
+│ krakensdr_doa + Edge Agent│  │ krakensdr_doa + Edge Agent│  │ krakensdr_doa + Edge Agent│
+└─────────────┬─────────────┘  └─────────────┬─────────────┘  └─────────────┬─────────────┘
+              │      LAN / 4G-5G / Tailscale / WireGuard (WebSocket)        │
+              └──────────────────────────────┼──────────────────────────────┘
+                                             ▼
+                  ┌─────────────────────────────────────────────────────┐
+                  │         Central Fusion Server (FastAPI)             │
+                  │ • รับค่า DoA + พิกัด + เวลา จากทั้ง 3 สถานี          │
+                  │ • ตัดพิกัดด้วย Stansfield WLS + Angular MLE (WGS84)  │
+                  │ • ตัดสัญญาณสะท้อน (Multipath Outlier Rejection)     │
+                  │ • คำนวณ 95% Error Ellipse / CEP / GDOP              │
+                  │ • สั่งจูนความถี่ & Auto Frequency Scanner พร้อมกัน    │
+                  │ • Web Dashboard + SQLite + Export GeoJSON           │
+                  └──────────────────────────┬──────────────────────────┘
+                                             │ Cursor on Target (CoT 2.0 XML)
+                   ┌─────────────────────────┼─────────────────────────┐
+                   ▼                         ▼                         ▼
+         UDP Multicast (LAN)       UDP Unicast (VPN/Direct)    TAK Server (TCP / mTLS)
+         239.2.3.1:6969            ATAK EUD IP:4242            Official / OpenTAK / FreeTAK
+```
+
+---
+
+## 2. ฮาร์ดแวร์ การจัดวาง 3 สถานี และสายอากาศ VHF/UHF
+
+### 2.1 รายการฮาร์ดแวร์ต่อ 1 สถานี (เตรียมทั้งหมด 3 ชุด)
+| รายการ | ข้อแนะนำ |
+| :--- | :--- |
+| **KrakenSDR** | 1 ตัว/สถานี (พร้อมสายอากาศ 5 ต้น + สาย Coax ความยาวเท่ากันทุกเส้น) |
+| **Single-Board Computer** | Raspberry Pi 4 (4GB+) หรือ Pi 5 / Orange Pi 5 / Mini PC |
+| **ภาคจ่ายไฟ (สำคัญมาก)** | ใช้ Power Supply **5V 3A+ แยกกัน** ระหว่าง KrakenSDR กับ Raspberry Pi (ห้ามดึงไฟเลี้ยง KrakenSDR จากพอร์ต USB ของ Pi โดยตรง) |
+| **โมดูล GPS** | แบบง่าย: USB GPS (u-blox VK-162 / BU-353N)<br>แบบแม่นยำสูง: UART u-blox NEO-M8N / M9N พร้อมขา **1PPS** |
+| **การเชื่อมต่อเครือข่าย** | 4G/5G Router/Pocket WiFi + WireGuard หรือ Tailscale VPN |
+
+### 2.2 การวางระยะห่างสายอากาศวงกลม 5 ต้น (UCA Spacing)
+KrakenSDR ใช้หลักการ Phase-Coherent 5 ช่องสัญญาณ ระยะห่างระหว่างเสาที่ติดกัน (Inter-element Spacing) ควรอยู่ที่ประมาณ **`0.30λ – 0.45λ`** และ**ห้ามเกิน `0.50λ`** เพื่อป้องกันปัญหา Spatial Aliasing (มุมทิศเพี้ยนหลายยอด):
+
+| ย่านความถี่ | ความถี่ตัวอย่าง | ความยาวคลื่น (λ) | ระยะห่างเสา UCA แนะนำ (~0.38λ) | เส้นผ่านศูนย์กลางวงเสา (โดยประมาณ) |
+| :--- | :---: | :---: | :---: | :---: |
+| **VHF High (ต่ำ)** | 138.000 MHz | 2.17 m | **0.82 m** | ~1.40 m |
+| **VHF 2m** | 145.000 MHz | 2.07 m | **0.78 m** | ~1.33 m |
+| **VHF Land Mobile** | 152.000 MHz | 1.97 m | **0.75 m** | ~1.28 m |
+| **VHF Gov / Dispatch** | 155.500 MHz | 1.93 m | **0.73 m** | ~1.24 m |
+| **VHF Public Safety** | 162.500 MHz | 1.85 m | **0.70 m** | ~1.19 m |
+| **VHF Rescue** | 168.275 MHz | 1.78 m | **0.68 m** | ~1.16 m |
+| **UHF Commercial 422** | 422.200 MHz | 0.71 m | **0.27 m** | ~0.46 m |
+| **UHF ISM 433** | 433.920 MHz | 0.69 m | **0.26 m** | ~0.44 m |
+| **UHF PMR446** | 446.006 MHz | 0.67 m | **0.25 m** | ~0.43 m |
+| **UHF Tactical 462** | 462.5625 MHz | 0.65 m | **0.24 m** | ~0.41 m |
+
+> **ข้อแนะนำหน้างานสำหรับการใช้ทั้ง VHF และ UHF:**
+> - **วิธีแม่นยำสูงสุด:** มีชุดเสา 2 ชุด (ชุด VHF ~0.72 m และชุด UHF ~0.25 m) หรือสลับผ่าน RF Switch
+> - **วิธีใช้เสาชุดเดียวสแกนข้ามย่าน:** ตั้งระยะเสาไว้ที่ประมาณ **0.25–0.30 m** (เพื่อไม่ให้เกิด Aliasing ที่ UHF 460 MHz ส่วนย่าน VHF จะยังหาทิศได้แม้ความคมของยอดมุมจะกว้างขึ้นเล็กน้อย) แล้วตั้งค่า **`Lock UCA Spacing`** ในแท็บ Scanner ให้ตรงกับระยะเสาจริงที่ติดตั้ง (เช่น `0.28`)
+
+### 2.3 หลักการจัดวางรูปทรงของทั้ง 3 สถานี (Geometry / GDOP)
+- วาง 3 สถานีเป็น **รูปสามเหลี่ยมล้อมพื้นที่เป้าหมาย** (มุมที่เส้นมุมทิศตัดกันดีที่สุดคือ `60° – 120°`, ค่า GDOP ใกล้ `1.0 – 2.5`)
+- **หลีกเลี่ยงการวาง 3 สถานีเรียงเป็นเส้นตรงเดียวกัน** เพราะจะทำให้เส้นมุมทิศขนานกัน (GDOP สูง, วงรีความคลาดเคลื่อนจะยืดยาวมาก)
+- ระยะห่างระหว่างสถานี (Baseline) แนะนำ **2–15 กม.** สำหรับพื้นที่เมือง/ชานเมือง หรือ **10–40 กม.** สำหรับพื้นที่เปิดโล่ง/ภูเขา
+- วางเสาอากาศให้พ้นสิ่งกีดขวางโลหะและตึกสูงอย่างน้อย 1–2 เมตร เพื่อลดสัญญาณสะท้อน (Multipath)
+
+---
+
+## 3. การเชื่อมต่อเครือข่ายและพอร์ตที่ใช้งาน
+
+แนะนำให้เชื่อมทั้ง **Central Server**, **Raspberry Pi ทั้ง 3 เครื่อง** และ **เครื่อง ATAK** ให้อยู่ในวง VPN เดียวกัน (เช่น **Tailscale** หรือ **WireGuard**) เพื่อความปลอดภัยและไม่ต้องตั้ง Port Forwarding บน 4G/5G:
+
+| พอร์ต / โปรโตคอล | ต้นทาง → ปลายทาง | หน้าที่ |
+| :--- | :--- | :--- |
+| `8080/tcp` | Edge Agent / Browser → Central Server | WebSocket รับค่า Bearing, สั่งจูนความถี่, Web Dashboard |
+| `8081/tcp` | Edge Agent → `localhost` (บน Pi) | อ่านค่า `DOA_value.html` จาก `krakensdr_doa` |
+| `2947/tcp` | Edge Agent → `localhost` (บน Pi) | อ่านพิกัดและ Heading จาก `gpsd` (โหมด Mobile) |
+| `123/udp` | Raspberry Pi → Central Server | Local NTP สำรอง (`chrony`) กรณีไม่มีอินเทอร์เน็ต |
+| `6969/udp` | Central Server → `239.2.3.1` | ATAK CoT UDP Multicast (วง LAN/WiFi) |
+| `4242/udp` | Central Server → เครื่อง ATAK | ATAK CoT UDP Unicast (ผ่าน VPN) |
+| `8089/tcp` | Central Server → TAK Server | ATAK CoT ผ่าน mTLS (TLS 1.2/1.3) |
+
+---
+
+## 4. การติดตั้งฝั่งเซิร์ฟเวอร์กลาง (Central Server)
+
+รองรับ Ubuntu / Debian / Raspberry Pi OS (64-bit) ที่ติดตั้ง Python 3.10 ขึ้นไป:
+
+```bash
+# 1. ดาวน์โหลดโปรเจค
+git clone https://github.com/phoolsak-ai/kraken-df-atak.git
+cd kraken-df-atak
+
+# 2. สร้าง Virtual Environment และติดตั้งไลบรารี
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 3. สร้างไฟล์ตั้งค่าจากตัวอย่าง
+cp config/server.example.yaml server.yaml
+nano server.yaml
+```
+
+### รันทดสอบแบบ Manual
+```bash
+KRAKEN_DF_CONFIG=server.yaml uvicorn kraken_df.server.app:app --host 0.0.0.0 --port 8080
+```
+จากนั้นเปิดเบราว์เซอร์ไปที่ `http://<SERVER_IP>:8080`
+
+### ตั้งให้รันอัตโนมัติเมื่อเปิดเครื่อง (`systemd`)
+```bash
+sudo mkdir -p /opt/kraken-df-atak /etc/kraken-df
+sudo cp -r . /opt/kraken-df-atak/
+sudo cp server.yaml /etc/kraken-df/server.yaml
+sudo cp deploy/kraken-server.service /etc/systemd/system/
+# แก้ User ใน /etc/systemd/system/kraken-server.service ให้ตรงกับ user ของเครื่อง
+sudo systemctl daemon-reload
+sudo systemctl enable --now kraken-server
+sudo journalctl -u kraken-server -f
+```
+
+### ตั้งเซิร์ฟเวอร์กลางเป็น Local NTP สำรอง (แนะนำ)
+```bash
+sudo apt-get install -y chrony
+sudo cp deploy/chrony-server.conf /etc/chrony/conf.d/kraken-server-ntp.conf
+sudo systemctl restart chrony
+```
+
+---
+
+## 5. การติดตั้งฝั่งสถานี KrakenSDR ทั้ง 3 จุด (Raspberry Pi)
+
+ทำขั้นตอนต่อไปนี้บน Raspberry Pi ทั้ง 3 เครื่อง (สมมติตั้งชื่อเป็น `kraken-1` / `DF-ALPHA`, `kraken-2` / `DF-BRAVO`, `kraken-3` / `DF-CHARLIE`):
+
+### 5.1 ตรวจสอบ `krakensdr_doa`
+- ตรวจสอบว่า `heimdall_daq_fw` และ `krakensdr_doa` ทำงานปกติและเข้าดูค่า DoA ได้ที่:
+  ```bash
+  curl http://127.0.0.1:8081/DOA_value.html
+  ```
+  ควรเห็นข้อมูล CSV เช่น `1735550000000, 127.5, 9.42, -28.3, 145000000, UCA, ...`
+
+### 5.2 ติดตั้ง Edge Agent
+```bash
+git clone https://github.com/phoolsak-ai/kraken-df-atak.git
+cd kraken-df-atak
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-edge.txt
+
+cp config/station.example.yaml station.yaml
+nano station.yaml
+```
+
+### 5.3 ตัวอย่างการตั้งค่า `station.yaml`
+
+**สถานีประจำที่ (Fixed Station):**
+```yaml
+station_id: "kraken-1"
+callsign: "DF-ALPHA"
+mode: "fixed"
+fixed_lat: 13.8150
+fixed_lon: 100.4600
+fixed_alt_m: 25.0
+fixed_heading_deg: 0.0          # หันเสาต้นที่ 0 ไปทางทิศเหนือจริง (True North)
+cal_offset_deg: 0.0             # ค่าชดเชยที่ได้จากการคาริเบรตหน้างาน
+magnetic_declination_deg: -0.5
+
+kraken_doa_url: "http://127.0.0.1:8081/DOA_value.html"
+kraken_settings_path: "/home/krakenrf/krakensdr_doa/krakensdr_doa/_share/settings.json"
+
+server_ws_url: "ws://100.64.0.1:8080/ws/station/kraken-1"
+server_http_url: "http://100.64.0.1:8080/api/v1/bearings"
+```
+
+**สถานีติดรถเคลื่อนที่ (Mobile Station):**
+```yaml
+station_id: "kraken-3"
+callsign: "DF-CHARLIE-MOB"
+mode: "mobile"
+gps_source: "gpsd"              # หรือ "kraken" หากใช้ GPS ของ krakensdr_doa
+gpsd_host: "127.0.0.1"
+gpsd_port: 2947
+cal_offset_deg: 0.0             # หันเสาต้นที่ 0 ไปทางหน้ารถ (0° = หน้ารถ)
+```
+
+### 5.4 รัน Edge Agent (และตั้งเป็น Service อัตโนมัติ)
+```bash
+# รันทดสอบ
+python -m kraken_df.edge.agent --config station.yaml
+
+# ติดตั้งเป็น systemd service ให้รันอัตโนมัติทุกครั้งที่เปิด Pi
+sudo mkdir -p /opt/kraken-df-atak /etc/kraken-df
+sudo cp -r . /opt/kraken-df-atak/
+sudo cp station.yaml /etc/kraken-df/station.yaml
+sudo cp deploy/kraken-edge.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now kraken-edge
+sudo journalctl -u kraken-edge -f
+```
+
+---
+
+## 6. การซิงค์เวลาด้วย GPS + Chrony (รองรับงานออฟไลน์)
+
+เนื่องจาก Raspberry Pi 4 ไม่มีแบตเตอรี่ RTC หากบูตเครื่องภาคสนามที่ไม่มีอินเทอร์เน็ต นาฬิกาเครื่องจะเพี้ยนมาก ระบบจึงเตรียมสคริปต์อัตโนมัติไว้ให้ 2 รูปแบบ:
+
+### วิธีที่ A: ใช้ USB GPS (ง่ายที่สุด แนะนำสำหรับเริ่มต้น — แม่น ~10–50 ms)
+เสียบ USB GPS (เช่น u-blox VK-162 / BU-353N) แล้วรันบน Raspberry Pi ทั้ง 3 เครื่อง:
+```bash
+sudo bash deploy/setup_gps_timesync.sh \
+  --mode usb \
+  --device /dev/ttyACM0 \
+  --server-ip <IP_ของเซิร์ฟเวอร์กลาง>
+```
+
+### วิธีที่ B: ใช้ UART GPS + 1PPS (ความแม่นระดับ Stratum-1 < 10 µs)
+ต่อสายโมดูล u-blox NEO-M8N / M9N เข้ากับขา GPIO ของ Raspberry Pi:
+| ขาโมดูล GPS | ขา Raspberry Pi (40-pin Header) |
+| :--- | :--- |
+| `VCC` | Pin 1 (`3.3V`) หรือ Pin 2 (`5V` ตามสเปกบอร์ด) |
+| `GND` | Pin 6 (`GND`) |
+| `TXD` | Pin 10 (`GPIO 15 / RXD`) |
+| `RXD` | Pin 8 (`GPIO 14 / TXD`) |
+| `PPS` | Pin 12 (**`GPIO 18`**) |
+
+จากนั้นรันสคริปต์แล้วรีบูต 1 ครั้ง:
+```bash
+sudo bash deploy/setup_gps_timesync.sh \
+  --mode pps \
+  --device /dev/ttyAMA0 \
+  --pps-gpio 18 \
+  --server-ip <IP_ของเซิร์ฟเวอร์กลาง>
+
+sudo reboot
+```
+
+### ตรวจสอบสถานะการซิงค์เวลา
+```bash
+bash deploy/setup_gps_timesync.sh --verify
+```
+หากสำเร็จจะเห็นสัญลักษณ์ `#* PPS` หรือ `#* GPS` ในตาราง `chronyc sources` และบน Web Dashboard จะขึ้นสีเขียว **`SYNC: 3/3 LOCKED`** (กรณีสถานีใดนาฬิกาหลุดเกิน 1 วินาที ระบบจะชดเชยให้อัตโนมัติพร้อมขึ้นเตือนสีแดง `COMP`)
+
+---
+
+## 7. การคาริเบรตมุมทิศเสาอากาศก่อนออกงานจริง
+
+เพื่อให้ทั้ง 3 สถานีตัดพิกัดได้แม่นยำระดับไม่กี่สิบเมตร ควรคาริเบรตมุมทิศ (`cal_offset_deg`) ของแต่ละสถานีทุกครั้งที่ตั้งเสาใหม่:
+
+1. นำวิทยุสื่อสารมือถือ (ความถี่ทดสอบ เช่น `145.000 MHz` หรือ `433.920 MHz`) ไปยืนในจุดที่มองเห็นเสาสถานีชัดเจน ห่างออกไปประมาณ **100–300 เมตร**
+2. จดพิกัด GPS ของจุดทดสอบ แล้วหามุมทิศจริงจากสถานีไปยังจุดทดสอบ (True Azimuth เช่น `120.0°`)
+3. กดคีย์ส่งสัญญาณ แล้วดูค่า `LOB` ของสถานีนั้นบน Web Dashboard (สมมติอ่านได้ `126.5°`)
+4. คำนวณค่าชดเชย:
+   $$\text{cal\_offset\_deg} = \text{มุมจริง} - \text{มุมที่อ่านได้} = 120.0 - 126.5 = -6.5^\circ$$
+5. นำ `-6.5` ไปใส่ใน `cal_offset_deg` ของไฟล์ `station.yaml` แล้วรีสตาร์ท Edge Agent
+6. **ตรวจสอบทิศทางการหมุน (`invert_doa`):** เดินย้ายตำแหน่งไปทาง **ตามเข็มนาฬิกา** มุมที่อ่านได้ต้อง**เพิ่มขึ้น** หากมุมลดลงให้ตั้ง `invert_doa: true` ใน `station.yaml`
+
+---
+
+## 8. การเชื่อมต่อเข้า ATAK / WinTAK / TAK Server
+
+สามารถเปิดใช้งานได้พร้อมกันทั้ง 3 ช่องทางผ่าน **Web Dashboard → แท็บ `ATAK CoT`** หรือไฟล์ `server.yaml`:
+
+### 8.1 วิธีที่ 1: UDP Multicast (วง LAN / WiFi เดียวกัน — ไม่ต้องมี TAK Server)
+- เปิดติ๊ก **UDP Multicast** ใช้ค่าเริ่มต้น `239.2.3.1:6969`
+- เปิดแอป ATAK บนมือถือ/แท็บเล็ตในวง WiFi เดียวกัน → เป้าหมาย เส้น LOB และสถานีจะขึ้นบนแผนที่ ATAK ทันที
+
+### 8.2 วิธีที่ 2: UDP Unicast (ส่งตรงผ่าน VPN / Tailscale / WireGuard)
+- เปิดติ๊ก **UDP Unicast** แล้วกรอก IP ของเครื่อง ATAK เช่น `100.64.0.25:4242` (ใส่หลายเครื่องได้ คั่นด้วยเครื่องหมาย `,`)
+- บนแอป ATAK: เข้า `Settings → Network Preferences → Manage Inputs` ตรวจสอบว่ามี UDP Input พอร์ต `4242` เปิดอยู่
+
+### 8.3 วิธีที่ 3: TAK Server แบบ mTLS (Official TAK Server / OpenTAKServer / FreeTAKServer)
+- **วิธีนำเข้าอัตโนมัติผ่านหน้าเว็บ (แนะนำ):**
+  1. ดาวน์โหลดไฟล์ **Data Package (`.zip`)** หรือไฟล์ใบรับรอง **`.p12`** จาก TAK Server
+  2. เปิด **Web Dashboard → แท็บ `ATAK CoT` → กล่อง `TAK Server Data Package (.zip / .p12)`**
+  3. เลือกไฟล์ `.zip` (หรือเลือก Client `.p12` + CA `.p12/.pem` แยกกัน) ใส่รหัสผ่าน (หรือปล่อยว่างให้ระบบอ่านจาก `.pref` / ค่าเริ่มต้น `atakatak`)
+  4. กด **Import & Connect mTLS** → ระบบจะแตกไฟล์ใบรับรองลงใน `certs/tak/` ตั้งค่า `host:port` และเชื่อมต่อ mTLS ให้อัตโนมัติ พร้อมแสดงชื่อ `CN` และวันหมดอายุ
+- **วิธีโหลดอัตโนมัติตอนเปิดเครื่อง:** วางไฟล์ `.zip` ไว้ที่ `certs/takserver.zip` แล้วระบุ `tak_server_data_package: "certs/takserver.zip"` ใน `server.yaml`
+
+### 8.4 สัญลักษณ์ที่แสดงผลบนหน้าจอ ATAK
+| วัตถุบน ATAK | CoT Type | คำอธิบาย |
+| :--- | :---: | :--- |
+| **สถานี DF ทั้ง 3 จุด** | `a-f-G-E-S` | หมุดฝ่ายเดียวกัน แสดงความถี่, มุมล่าสุด, สถานะ `GPS` และ `TimeSync` ใน Remarks |
+| **เส้นมุมทิศ (LOB)** | `u-d-f` | เส้นลากจากสถานี (สีฟ้า = Confidence สูง, สีเหลือง = ปานกลาง, เส้นประแดง = ถูกตัดเป็น Multipath) |
+| **เป้าหมายที่ตัดพิกัดได้** | `a-u-G-E-S` / `a-h-G-E-S` | หมุดเป้าหมายพร้อมวง `ce` (95% CEP), ความถี่ MHz, ย่าน VHF/UHF, GDOP และค่ากำลังสัญญาณ |
+| **วงรีความคลาดเคลื่อน 95%** | `u-d-f` (Polygon) | พื้นที่สีส้มโปร่งแสดงความน่าจะเป็น 95% (หายไปอัตโนมัติเมื่อพ้นเวลา Stale) |
+
+---
+
+## 9. คู่มือการใช้งาน Web Dashboard และ Auto Frequency Scanner
+
+เข้าใช้งานได้ที่ `http://<SERVER_IP>:8080` แบ่งเป็น 5 แท็บหลัก:
+
+1. **แถบจูนความถี่ด้านบน (RF Sync Bar):**
+   - เลือกช่องความถี่จาก Preset (VHF High `136–174 MHz` / UHF `400–470 MHz`) หรือพิมพ์ความถี่เอง แล้วกด **Sync 3 Stations** เพื่อสั่งทั้ง 3 สถานีเปลี่ยนความถี่และ `ant_spacing_meters` พร้อมกัน
+   - กด **GeoJSON** เพื่อดาวน์โหลดประวัติพิกัดเป้าหมายทั้งหมดไปเปิดใน QGIS / Google Earth
+2. **แท็บ `Live Ops`:**
+   - ดูรายการเป้าหมายที่ตรวจพบ (พิกัด, 95% CEP, GDOP, RMS Residual, จำนวนสถานีที่ใช้)
+   - ดูสถานะสถานีทั้ง 3 จุด (Online/Offline, Fixed/Mobile, มุม LOB, Confidence, Power dB, สถานะ `TIME` และ `GPS`)
+3. **แท็บ `Scanner` (Auto Frequency Scanner / Hopping List):**
+   - กด **Start Scan** (หรือปุ่ม **Auto Scan** ด้านบน) เพื่อให้ทั้ง 3 สถานีสแกนวนช่อง VHF/UHF พร้อมกัน
+   - ติ๊กเปิด/ปิดช่อง, เพิ่มช่องความถี่ใหม่, ลบช่อง หรือกรองเฉพาะ `VHF` / `UHF` / `All`
+   - ตั้งเวลา **Dwell** (เวลาหยุดฟังต่อช่อง), **Retune Settle** (เวลารอ KrakenSDR ปรับเฟสหลังเปลี่ยนช่อง), และ **Hold on Signal** (หยุดค้างเมื่อพบสัญญาณเพื่อตัดพิกัดและส่งเข้า ATAK ให้แม่นยำก่อนเลื่อนไปช่องถัดไป)
+4. **แท็บ `ATAK CoT`:**
+   - นำเข้า Data Package `.zip`/`.p12`, ตั้งค่า Multicast/Unicast/TAK Server, กด **Send Test CoT** และตรวจสอบแพ็กเก็ต **CoT 2.0 XML** แบบสดๆ
+5. **แท็บ `Area`:**
+   - เลือกจังหวัด Preset ของไทย หรือเลื่อนแผนที่ไปยังพื้นที่ปฏิบัติงานจริงแล้วกด **Use Current Map Center → Save Area & Recenter** เพื่อบันทึกพิกัดเริ่มต้นถาวร
+
+---
+
+## 10. การทดสอบระบบก่อนออกภาคสนามด้วย 3-Station Simulator
+
+ก่อนนำเครื่องออกภาคสนาม แนะนำให้ทดสอบระบบทั้งหมดด้วย Simulator ในตัว:
+
+1. เปิดแท็บ **`Area`** → เลือกจังหวัด/พื้นที่ที่จะไปปฏิบัติงานจริงแล้วกด **Save Area & Recenter**
+2. กดปุ่ม **`Start 3-Station Sim`** ด้านบน → จะเห็น 2 สถานีประจำที่ (`DF-ALPHA`, `DF-BRAVO`) + 1 สถานีรถเคลื่อนที่ (`DF-CHARLIE-MOB`) พร้อมเส้น LOB และเป้าหมายตัดพิกัดบนแผนที่
+3. **ทดสอบคลิกย้ายเป้าหมาย:** คลิกจุดใดก็ได้บนแผนที่เพื่อย้ายเครื่องส่งจำลอง ดูความแม่นยำของวงรี 95% และตรวจสอบว่าหมุดขึ้นบนแอป ATAK จริง
+4. **ทดสอบการตัด Multipath:** เข้าแท็บ **`Simulator`** → เลือก `Inject Multipath Glitch = Station 3 (+35°)` → จะเห็นเส้นของสถานี 3 กลายเป็นเส้นประสีแดงและระบบยังตัดพิกัดจาก 2 สถานีที่เหลือได้แม่นยำ
+5. **ทดสอบ Auto Frequency Scanner ข้ามย่าน:** ในแท็บ **`Simulator`** ติ๊กเปิด **`Multi-Emitter Scan Test (VHF 145 + UHF 433.92)`** แล้วกดปุ่ม **`Auto Scan`** → จะเห็นทั้ง 3 สถานีสแกนวนและหยุดล็อกเป้า (`HOLDING`) ทั้งย่าน VHF และ UHF คนละพิกัด พร้อมส่งทั้ง 2 เป้าหมายเข้า ATAK
+
+---
+
+## 11. การแก้ไขปัญหาที่พบบ่อยภาคสนาม (Troubleshooting)
+
+| อาการที่พบ | สาเหตุที่เป็นไปได้ | วิธีแก้ไข |
+| :--- | :--- | :--- |
+| **มีเส้น LOB ครบ 3 สถานี แต่ไม่ขึ้นหมุดเป้าหมาย** | 1. ความถี่แต่ละสถานีไม่ตรงกัน (> 50 kHz)<br>2. เส้นไม่ตัดกัน (มุมเพี้ยนเกิน 18° หรือย้อนหลัง)<br>3. ค่า Confidence ต่ำกว่า `min_confidence` | กดปุ่ม **Sync 3 Stations** ใหม่, ตรวจ `cal_offset_deg` และ `invert_doa` ของแต่ละสถานี, ตรวจว่าเสาไม่ได้อยู่ติดโลหะ |
+| **สถานีขึ้นเตือน `DRIFT (COMP)` สีแดง** | Raspberry Pi บูตออฟไลน์ไม่มี GPS Lock และไม่ได้ซิงค์ NTP | ตรวจสอบเสา GPS (`bash deploy/setup_gps_timesync.sh --verify`) และตรวจว่า Central Server เปิด `chrony` แล้ว (ระหว่างนี้ระบบจะชดเชยเวลาให้ชั่วคราว) |
+| **เป้าหมายแกว่งไปมาในเมือง** | สัญญาณสะท้อนตึก (Multipath) | ย้ายเสาขึ้นที่สูงโล่ง, ลด `smoothing_alpha` (เช่น `0.25`) หรือปรับ `confirm_hits: 3` ใน `server.yaml` |
+| **Web Dashboard เห็นเป้าหมาย แต่ใน ATAK ไม่ขึ้น** | 1. มือถือ ATAK อยู่คนละวง WiFi/VLAN (Multicast ข้ามไม่ได้)<br>2. นาฬิกามือถือ ATAK ไม่ตรงกับเซิร์ฟเวอร์ (CoT Stale หมดอายุ) | เปลี่ยนไปใช้ **UDP Unicast** ระบุ IP เครื่อง ATAK ตรงๆ หรือใช้ **TAK Server**, ตรวจสอบเวลาของมือถือ ATAK และกด **Send Test CoT** |
+| **นำเข้า `.zip`/`.p12` ไม่ผ่าน (decrypt error)** | รหัสผ่าน `.p12` ไม่ใช่ `atakatak` และไม่ได้ระบุใน `.pref` | พิมพ์รหัสผ่านของไฟล์ `.p12` ลงในช่อง `Password (opt)` แล้วกด Import ใหม่อีกครั้ง |
+| **ค่า DoA ย่าน UHF แตกออกหลายยอด / ผิดทิศ** | ระยะห่างเสาอากาศ UCA กว้างเกิน `0.5λ` (Spatial Aliasing) | ลดระยะห่างเสา UCA ให้อยู่ที่ ~`0.24–0.27 m` สำหรับย่าน UHF 420–470 MHz และอัปเดต `ant_spacing_m` ให้ตรงกับระยะจริง |
