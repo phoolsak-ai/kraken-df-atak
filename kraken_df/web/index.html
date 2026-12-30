@@ -350,6 +350,7 @@
       <div class="map-hud">
         <div class="hud-item">FREQ: <b id="hudFreq">145.000 MHz</b></div>
         <div class="hud-item">SCAN: <b id="hudScan" style="color:var(--muted)">OFF</b></div>
+        <div class="hud-item">SYNC: <b id="hudSync" style="color:var(--muted)">--</b></div>
         <div class="hud-item">STATIONS: <b id="hudStations">0</b></div>
         <div class="hud-item">TARGETS: <b id="hudTargets">0</b></div>
         <div class="hud-item">ATAK CoT TX: <b id="hudCotTx">0</b></div>
@@ -900,6 +901,15 @@
           }).addTo(layerLobs);
         }
 
+        const syncQ = st.time_sync_quality || "unknown";
+        const syncColor = syncQ === "locked" ? "var(--emerald)" : (syncQ === "degraded" ? "var(--amber)" : (syncQ === "drifted" ? "var(--red)" : "var(--muted)"));
+        const offTxt = (st.clock_offset_ms !== null && st.clock_offset_ms !== undefined)
+          ? (Math.abs(st.clock_offset_ms) >= 1000
+              ? `${(st.clock_offset_ms / 1000).toFixed(1)}s`
+              : `${st.clock_offset_ms >= 0 ? "+" : ""}${st.clock_offset_ms.toFixed(0)}ms`)
+          : "--";
+        const compTag = st.clock_compensated ? " COMP" : "";
+
         return `
           <div style="border-top:1px solid var(--border);padding-top:7px;margin-top:7px;">
             <div class="card-head" style="margin-bottom:4px;">
@@ -914,10 +924,33 @@
               <div><span>HDG:</span> <b>${st.heading_deg.toFixed(0)}&deg;</b></div>
               <div><span>LOB:</span> <b>${st.last_bearing_deg !== null ? st.last_bearing_deg.toFixed(1) + "&deg;" : "--"}</b></div>
               <div><span>CONF / PWR:</span> <b>${st.last_confidence !== null ? st.last_confidence.toFixed(1) : "--"} / ${st.last_power_db !== null ? st.last_power_db.toFixed(0) + " dB" : "--"}</b></div>
+              <div><span>TIME:</span> <b style="color:${syncColor}">${st.time_source || "LOCAL"} (${offTxt}${compTag})</b></div>
+              <div><span>GPS:</span> <b style="color:${st.gps_fix ? "var(--emerald)" : "var(--amber)"}">${st.gps_fix ? "LOCK" : "NO FIX"}</b></div>
             </div>
           </div>`;
       }).join("");
       document.getElementById("stationsList").innerHTML = stHtml || '<div class="empty">No stations connected yet.</div>';
+
+      // Update Map HUD Time-Sync summary
+      const hudSync = document.getElementById("hudSync");
+      if (!state.stations.length) {
+        hudSync.textContent = "--";
+        hudSync.style.color = "var(--muted)";
+      } else {
+        const drifted = state.stations.filter(s => s.time_sync_quality === "drifted").length;
+        const degraded = state.stations.filter(s => s.time_sync_quality === "degraded").length;
+        const locked = state.stations.filter(s => s.time_sync_quality === "locked").length;
+        if (drifted > 0) {
+          hudSync.textContent = `DRIFT (${drifted} COMP)`;
+          hudSync.style.color = "var(--red)";
+        } else if (degraded > 0) {
+          hudSync.textContent = `WARN (${degraded})`;
+          hudSync.style.color = "var(--amber)";
+        } else {
+          hudSync.textContent = `${locked}/${state.stations.length} LOCKED`;
+          hudSync.style.color = "var(--emerald)";
+        }
+      }
 
       // Targets + Error Ellipses + History
       const trkHtml = state.tracks.map(t => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from kraken_df.edge.timesync import classify_time_sync
 from kraken_df.fusion.geo import haversine_m
 from kraken_df.fusion.triangulator import triangulate_bearings
 from kraken_df.models import (
@@ -13,6 +14,7 @@ from kraken_df.models import (
     StationStatus,
     TargetFix,
     TargetTrack,
+    TimeSyncQuality,
     TrackState,
 )
 
@@ -29,7 +31,11 @@ class FusionTracker:
     def __init__(self, config: Optional[FusionConfig] = None) -> None:
         self.config = config or FusionConfig()
         self.stations: dict[str, StationStatus] = {}
-        # Latest bearing report per (station_id, rounded_freq_bucket)
+        self._station_clock_offset_ms: dict[str, float] = {}
+        self._station_rtt_ms: dict[str, float] = {}
+        self._station_time_source: dict[str, str] = {}
+        self._station_gps_fix: dict[str, bool] = {}
+        # Latest bearing report per station
         self._recent_bearings: dict[str, BearingReport] = {}
         self.tracks: dict[str, TargetTrack] = {}
         self._track_seq: int = 0
@@ -39,6 +45,9 @@ class FusionTracker:
 
     def register_station(self, status: StationStatus) -> None:
         self.stations[status.station_id] = status
+        if status.time_source and status.time_source != "UNKNOWN":
+            self._station_time_source[status.station_id] = status.time_source
+        self._station_gps_fix[status.station_id] = status.gps_fix
 
     def set_station_ws_connected(self, station_id: str, connected: bool) -> None:
         st = self.stations.get(station_id)
@@ -47,14 +56,89 @@ class FusionTracker:
             if connected:
                 st.online = True
 
-    def ingest_bearing(self, report: BearingReport) -> Optional[TargetTrack]:
-        """Store a new station bearing and attempt multi-station triangulation."""
-        now = _ensure_utc(report.timestamp)
-        report = report.model_copy(update={"timestamp": now})
+    def update_station_timesync(
+        self,
+        station_id: str,
+        clock_offset_ms: float,
+        rtt_ms: Optional[float] = None,
+        time_source: Optional[str] = None,
+        gps_fix: Optional[bool] = None,
+    ) -> Optional[StationStatus]:
+        """Record NTP-style measured clock offset (station_clock - server_clock) for a station."""
+        self._station_clock_offset_ms[station_id] = round(clock_offset_ms, 2)
+        if rtt_ms is not None:
+            self._station_rtt_ms[station_id] = round(rtt_ms, 2)
+        if time_source:
+            self._station_time_source[station_id] = time_source
+        if gps_fix is not None:
+            self._station_gps_fix[station_id] = gps_fix
+
+        quality = classify_time_sync(
+            clock_offset_ms,
+            warn_ms=self.config.clock_drift_warn_ms,
+            compensate_ms=self.config.clock_drift_compensate_ms,
+        )
+        compensated = (
+            self.config.auto_compensate_clock_drift
+            and abs(clock_offset_ms) >= self.config.clock_drift_compensate_ms
+        )
+
+        st = self.stations.get(station_id)
+        if st is not None:
+            st.clock_offset_ms = round(clock_offset_ms, 2)
+            if rtt_ms is not None:
+                st.rtt_ms = round(rtt_ms, 2)
+            if time_source:
+                st.time_source = time_source
+            if gps_fix is not None:
+                st.gps_fix = gps_fix
+            st.time_sync_quality = quality
+            st.clock_compensated = compensated
+        return st
+
+    def ingest_bearing(
+        self, report: BearingReport, server_now: Optional[datetime] = None
+    ) -> Optional[TargetTrack]:
+        """Store a new station bearing (with auto clock-drift compensation) and attempt triangulation."""
+        raw_ts = _ensure_utc(report.timestamp)
+        srv_now = _ensure_utc(server_now or datetime.now(timezone.utc))
+
+        # Determine active clock offset: prefer WS NTP measurement; fall back to passive arrival delta
+        measured_offset = self._station_clock_offset_ms.get(report.station_id)
+        if measured_offset is None:
+            passive_offset_ms = (raw_ts - srv_now).total_seconds() * 1000.0
+            measured_offset = round(passive_offset_ms, 2)
+
+        quality = classify_time_sync(
+            measured_offset,
+            warn_ms=self.config.clock_drift_warn_ms,
+            compensate_ms=self.config.clock_drift_compensate_ms,
+        )
+        compensated = False
+        effective_ts = raw_ts
+        if (
+            self.config.auto_compensate_clock_drift
+            and abs(measured_offset) >= self.config.clock_drift_compensate_ms
+        ):
+            # Subtract (station_clock - server_clock) to align station bearing to server UTC
+            effective_ts = raw_ts - timedelta(milliseconds=measured_offset)
+            compensated = True
+
+        report = report.model_copy(update={"timestamp": effective_ts})
 
         # Update station live status
         prev = self.stations.get(report.station_id)
         callsign = report.callsign or (prev.callsign if prev else report.station_id.upper())
+        time_src = (
+            report.time_source
+            or self._station_time_source.get(report.station_id)
+            or (prev.time_source if prev else "UNKNOWN")
+        )
+        gps_fix = (
+            report.gps_fix
+            if report.gps_fix is not None
+            else self._station_gps_fix.get(report.station_id, prev.gps_fix if prev else False)
+        )
         self.stations[report.station_id] = StationStatus(
             station_id=report.station_id,
             callsign=callsign,
@@ -70,19 +154,24 @@ class FusionTracker:
             last_bearing_deg=report.true_bearing_deg,
             last_confidence=report.confidence,
             last_power_db=report.power_db,
-            last_seen=now,
+            last_seen=effective_ts,
             reports_count=(prev.reports_count + 1) if prev else 1,
             ws_connected=prev.ws_connected if prev else False,
+            gps_fix=gps_fix,
+            time_source=time_src,
+            clock_offset_ms=measured_offset,
+            rtt_ms=self._station_rtt_ms.get(report.station_id, prev.rtt_ms if prev else None),
+            time_sync_quality=quality,
+            clock_compensated=compensated,
         )
 
         # Save latest bearing per station
         self._recent_bearings[report.station_id] = report
 
-        # Collect matching recent bearings within time window and frequency tolerance
-        cutoff = now - timedelta(seconds=self.config.window_sec)
+        # Collect matching recent bearings within symmetric time window and frequency tolerance
         candidates: list[BearingReport] = []
         for st_id, rep in list(self._recent_bearings.items()):
-            if rep.timestamp < cutoff:
+            if abs((rep.timestamp - effective_ts).total_seconds()) > self.config.window_sec:
                 continue
             if abs(rep.freq_mhz - report.freq_mhz) <= self.config.freq_tolerance_mhz:
                 candidates.append(rep)

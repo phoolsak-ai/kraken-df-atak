@@ -86,11 +86,16 @@ def build_station_cot(
     conf_str = f"{station.last_confidence:.1f}" if station.last_confidence is not None else "N/A"
     pwr_str = f"{station.last_power_db:.1f} dB" if station.last_power_db is not None else "N/A"
 
+    offset_str = (
+        f"{station.clock_offset_ms:+.0f} ms" if station.clock_offset_ms is not None else "N/A"
+    )
+    comp_str = " [AUTO-COMP]" if station.clock_compensated else ""
     remarks = ET.SubElement(detail, "remarks")
     remarks.text = (
         f"KrakenSDR DF Station ({station.mode.value.upper()})\n"
         f"Freq: {station.freq_mhz:.4f} MHz | UCA Spacing: {station.ant_spacing_m:.3f} m\n"
-        f"Last Bearing: {bearing_str} | Conf: {conf_str} | Power: {pwr_str}"
+        f"Last Bearing: {bearing_str} | Conf: {conf_str} | Power: {pwr_str}\n"
+        f"TimeSync: {station.time_source} ({offset_str}{comp_str}) | GPS: {'LOCK' if station.gps_fix else 'NO FIX'}"
     )
     return _serialize_event(event)
 

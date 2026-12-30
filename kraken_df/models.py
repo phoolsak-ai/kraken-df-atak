@@ -63,6 +63,13 @@ class StationConfig(BaseModel):
     magnetic_declination_deg: float = 0.0
 
 
+class TimeSyncQuality(str, Enum):
+    LOCKED = "locked"      # |offset| < warn_ms (e.g. < 250 ms)
+    DEGRADED = "degraded"  # warn_ms <= |offset| < compensate_ms
+    DRIFTED = "drifted"    # |offset| >= compensate_ms (auto-compensated if enabled)
+    UNKNOWN = "unknown"
+
+
 class BearingReport(BaseModel):
     """Single DoA measurement reported by a KrakenSDR station."""
 
@@ -97,6 +104,11 @@ class BearingReport(BaseModel):
     snr_db: Optional[float] = None
     ant_spacing_m: Optional[float] = None
 
+    # Optional GPS & Time-Sync health telemetry
+    gps_fix: Optional[bool] = None
+    time_source: Optional[str] = None  # "GPS+PPS", "GPS", "NTP", "LOCAL", "SIM"
+    chrony_offset_ms: Optional[float] = None
+
 
 class StationStatus(BaseModel):
     """Live state of a registered KrakenSDR station on the central server."""
@@ -118,6 +130,14 @@ class StationStatus(BaseModel):
     last_seen: datetime = Field(default_factory=utc_now)
     reports_count: int = 0
     ws_connected: bool = False
+
+    # Time synchronization & GPS health
+    gps_fix: bool = False
+    time_source: str = "UNKNOWN"
+    clock_offset_ms: Optional[float] = None  # station_clock - server_clock (ms)
+    rtt_ms: Optional[float] = None
+    time_sync_quality: TimeSyncQuality = TimeSyncQuality.UNKNOWN
+    clock_compensated: bool = False
 
 
 class ErrorEllipse(BaseModel):
@@ -289,6 +309,12 @@ class FusionConfig(BaseModel):
     track_stale_sec: float = Field(default=20.0, ge=3.0, le=300.0)
     track_drop_sec: float = Field(default=90.0, ge=10.0, le=3600.0)
     cluster_radius_km: float = Field(default=5.0, ge=0.1, le=100.0)
+    auto_compensate_clock_drift: bool = Field(
+        default=True,
+        description="Automatically compensate bearing timestamps when a station clock drifts > threshold",
+    )
+    clock_drift_warn_ms: float = Field(default=250.0, ge=10.0, le=10000.0)
+    clock_drift_compensate_ms: float = Field(default=1000.0, ge=50.0, le=60000.0)
 
 
 class ScannerState(str, Enum):

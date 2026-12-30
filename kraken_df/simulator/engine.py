@@ -322,6 +322,9 @@ class RFSimulator:
                 confidence=round(confidence, 2),
                 power_db=round(rx_power_db, 1),
                 ant_spacing_m=self.ant_spacing_m,
+                gps_fix=True,
+                time_source="GPS+PPS" if st.mode == StationMode.FIXED else "GPS",
+                chrony_offset_ms=round(random.gauss(0.0, 2.5), 2),
             )
             reports.append(rep)
             await self._on_bearing(rep)

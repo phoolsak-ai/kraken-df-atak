@@ -111,6 +111,26 @@ KrakenSDR ใช้สายอากาศแบบวงกลม 5 ต้น 
 
 ---
 
+## การซิงค์เวลา 3 สถานีด้วย GPS + Chrony (รองรับงานออฟไลน์)
+
+เนื่องจาก Raspberry Pi (รุ่น Pi 4) ไม่มีถ่าน RTC หากเปิดเครื่องหน้างานที่ไม่มีอินเทอร์เน็ต นาฬิกาอาจเพี้ยนจนจับคู่เส้นมุมทิศจาก 3 สถานีไม่ได้ ระบบจึงออกแบบการซิงค์เวลาไว้ 3 ชั้น:
+
+1. **ฝั่ง Raspberry Pi ทั้ง 3 สถานี (GPS + `chrony`):**
+   ```bash
+   # กรณีใช้ USB GPS (เช่น u-blox VK-162 / BU-353N -> แม่น ~10-50 ms ออฟไลน์)
+   sudo bash deploy/setup_gps_timesync.sh --mode usb --device /dev/ttyACM0 --server-ip <CENTRAL_SERVER_IP>
+
+   # กรณีใช้ UART GPS + ขา 1PPS ต่อ GPIO 18 (เช่น u-blox NEO-M8N/M9N -> Stratum-1 <10 us)
+   sudo bash deploy/setup_gps_timesync.sh --mode pps --device /dev/ttyAMA0 --pps-gpio 18 --server-ip <CENTRAL_SERVER_IP>
+
+   # ตรวจสอบสถานะการซิงค์เวลา
+   bash deploy/setup_gps_timesync.sh --verify
+   ```
+2. **ฝั่งเซิร์ฟเวอร์กลาง (Local NTP Fallback):** คัดลอก `deploy/chrony-server.conf` ไปที่ `/etc/chrony/conf.d/kraken-server-ntp.conf` แล้วรัน `sudo systemctl restart chrony` เพื่อให้สถานีที่อยู่ในจุดอับ GPS ยังซิงค์เวลาตรงกับเซิร์ฟเวอร์กลางผ่าน LAN/VPN ได้
+3. **ในซอฟต์แวร์ (Clock-Sync Monitor & Auto-Compensation):** Edge Agent วัดค่า `clock_offset_ms` ผ่าน WebSocket และอ่านสถานะ `GPS+PPS / GPS / NTP` มาแสดงบน Web Dashboard หากสถานีใดเวลาเพี้ยนเกิน 1 วินาที ระบบจะชดเชยเวลาให้อัตโนมัติ (`AUTO-COMP`) เพื่อให้ตัดพิกัด 3 สถานีได้ต่อเนื่องไม่หลุดกลางงาน
+
+---
+
 ## รันชุดทดสอบ (Tests)
 
 ```bash

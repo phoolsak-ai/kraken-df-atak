@@ -609,16 +609,38 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
                         callsign=msg.get("callsign", station_id.upper()),
                         mode=StationMode(msg.get("mode", "fixed")),
                         online=True,
-                        lat=float(msg.get("lat", 13.7563)),
-                        lon=float(msg.get("lon", 100.5018)),
+                        lat=float(msg.get("lat", hub.area.center_lat)),
+                        lon=float(msg.get("lon", hub.area.center_lon)),
                         alt_m=float(msg.get("alt_m", 0.0)),
                         heading_deg=float(msg.get("heading_deg", 0.0)),
                         freq_mhz=hub.active_freq_mhz,
                         ant_spacing_m=float(msg.get("ant_spacing_m", hub.active_ant_spacing_m)),
                         ws_connected=True,
+                        gps_fix=bool(msg.get("gps_fix", False)),
+                        time_source=str(msg.get("time_source", "UNKNOWN")),
                     )
                     hub.tracker.register_station(st)
                     await hub.atak.publish_station(st, force=True)
+                    await hub.broadcast_dashboard_state()
+                elif msg_type == "time_sync_req":
+                    t2_ms = datetime.now(timezone.utc).timestamp() * 1000.0
+                    t3_ms = datetime.now(timezone.utc).timestamp() * 1000.0
+                    await websocket.send_json(
+                        {
+                            "type": "time_sync_res",
+                            "t1_ms": float(msg.get("t1_ms", t2_ms)),
+                            "t2_ms": t2_ms,
+                            "t3_ms": t3_ms,
+                        }
+                    )
+                elif msg_type == "time_sync_report":
+                    hub.tracker.update_station_timesync(
+                        station_id=station_id,
+                        clock_offset_ms=float(msg.get("clock_offset_ms", 0.0)),
+                        rtt_ms=float(msg["rtt_ms"]) if msg.get("rtt_ms") is not None else None,
+                        time_source=msg.get("time_source"),
+                        gps_fix=msg.get("gps_fix"),
+                    )
                     await hub.broadcast_dashboard_state()
                 elif msg_type == "bearing" and isinstance(msg.get("data"), dict):
                     report = BearingReport(**msg["data"])

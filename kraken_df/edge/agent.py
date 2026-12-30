@@ -22,9 +22,16 @@ from typing import Any, Optional
 import httpx
 import websockets
 
+import time
+
 from kraken_df.config import load_yaml
 from kraken_df.edge.gps_heading import PoseProvider, compute_true_bearing
 from kraken_df.edge.kraken_client import KrakenLocalClient
+from kraken_df.edge.timesync import (
+    LocalTimeSyncStatus,
+    compute_ntp_offset_rtt_ms,
+    probe_local_timesync,
+)
 from kraken_df.models import BearingReport, StationMode, StationTuneCommand
 
 logger = logging.getLogger("kraken_df.edge")
@@ -40,6 +47,7 @@ class KrakenEdgeAgent:
         self.cal_offset_deg: float = float(cfg.get("cal_offset_deg", 0.0))
         self.magnetic_declination_deg: float = float(cfg.get("magnetic_declination_deg", 0.0))
         self.poll_interval_sec: float = float(cfg.get("poll_interval_sec", 0.5))
+        self.timesync_interval_sec: float = float(cfg.get("timesync_interval_sec", 10.0))
         self.min_confidence: float = float(cfg.get("min_confidence", 1.0))
         self.min_power_db: float = float(cfg.get("min_power_db", -95.0))
         self.ant_spacing_m: float = float(cfg.get("ant_spacing_m", 0.30))
@@ -70,6 +78,7 @@ class KrakenEdgeAgent:
         self._http = httpx.AsyncClient(timeout=4.0)
         self._ws: Any = None
         self._running = False
+        self._local_timesync = LocalTimeSyncStatus()
 
     async def _poll_and_build_reports(self) -> list[BearingReport]:
         readings = await self.kraken.fetch_doa()
@@ -102,18 +111,21 @@ class KrakenEdgeAgent:
                     confidence=round(rd.confidence, 2),
                     power_db=round(rd.power_db, 1),
                     ant_spacing_m=self.ant_spacing_m,
+                    gps_fix=p.has_gps_lock,
+                    time_source=self._local_timesync.time_source,
+                    chrony_offset_ms=self._local_timesync.chrony_offset_ms,
                 )
             )
         return reports
 
     async def _ws_command_listener(self) -> None:
-        """Maintain persistent WebSocket to Central Server for telemetry and remote tuning commands."""
+        """Maintain persistent WebSocket to Central Server for telemetry, time-sync, and remote tuning."""
         while self._running:
             try:
                 async with websockets.connect(self.server_ws_url, ping_interval=20) as ws:
                     self._ws = ws
                     logger.info("Connected to Central Server WS: %s", self.server_ws_url)
-                    # Send initial registration hello
+                    self._local_timesync = await probe_local_timesync()
                     p = self.pose.get_pose()
                     await ws.send(
                         json.dumps(
@@ -127,9 +139,14 @@ class KrakenEdgeAgent:
                                 "alt_m": p.alt_m,
                                 "heading_deg": p.heading_deg,
                                 "ant_spacing_m": self.ant_spacing_m,
+                                "gps_fix": p.has_gps_lock,
+                                "time_source": self._local_timesync.time_source,
                             }
                         )
                     )
+                    # Immediate initial NTP-style time-sync handshake
+                    await ws.send(json.dumps({"type": "time_sync_req", "t1_ms": time.time() * 1000.0}))
+
                     async for raw_msg in ws:
                         try:
                             msg = json.loads(raw_msg)
@@ -139,6 +156,27 @@ class KrakenEdgeAgent:
                                     self.ant_spacing_m = cmd.ant_spacing_m
                                 res = await self.kraken.apply_tune_command(cmd)
                                 await ws.send(json.dumps({"type": "tune_ack", **res}))
+                            elif msg.get("type") == "time_sync_res":
+                                t4_ms = time.time() * 1000.0
+                                offset_ms, rtt_ms = compute_ntp_offset_rtt_ms(
+                                    float(msg["t1_ms"]),
+                                    float(msg["t2_ms"]),
+                                    float(msg["t3_ms"]),
+                                    t4_ms,
+                                )
+                                p = self.pose.get_pose()
+                                await ws.send(
+                                    json.dumps(
+                                        {
+                                            "type": "time_sync_report",
+                                            "clock_offset_ms": offset_ms,
+                                            "rtt_ms": rtt_ms,
+                                            "time_source": self._local_timesync.time_source,
+                                            "chrony_offset_ms": self._local_timesync.chrony_offset_ms,
+                                            "gps_fix": p.has_gps_lock,
+                                        }
+                                    )
+                                )
                         except Exception as exc:
                             logger.warning("Failed handling WS command: %s", exc)
             except asyncio.CancelledError:
@@ -147,6 +185,21 @@ class KrakenEdgeAgent:
                 self._ws = None
                 logger.warning("Central Server WS disconnected (%s), retrying in 4s...", exc)
                 await asyncio.sleep(4.0)
+
+    async def _timesync_loop(self) -> None:
+        """Periodically probe local chrony GPS/NTP source and measure server clock offset."""
+        while self._running:
+            try:
+                self._local_timesync = await probe_local_timesync()
+                if self._ws is not None:
+                    await self._ws.send(
+                        json.dumps({"type": "time_sync_req", "t1_ms": time.time() * 1000.0})
+                    )
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                pass
+            await asyncio.sleep(self.timesync_interval_sec)
 
     async def _poll_loop(self) -> None:
         while self._running:
@@ -179,12 +232,14 @@ class KrakenEdgeAgent:
         )
         ws_task = asyncio.create_task(self._ws_command_listener())
         poll_task = asyncio.create_task(self._poll_loop())
+        ts_task = asyncio.create_task(self._timesync_loop())
         try:
-            await asyncio.gather(ws_task, poll_task)
+            await asyncio.gather(ws_task, poll_task, ts_task)
         finally:
             self._running = False
             ws_task.cancel()
             poll_task.cancel()
+            ts_task.cancel()
             await self.pose.stop()
             await self.kraken.close()
             await self._http.aclose()
