@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -21,22 +21,30 @@ from kraken_df.atak.datapackage import (
 )
 from kraken_df.atak.publisher import AtakPublisher
 from kraken_df.config import THAILAND_AREA_PRESETS, load_server_config, save_area_config
+from kraken_df.fusion.geo import initial_bearing_deg, wrap_angle_180
+from kraken_df.fusion.heatmap import compute_likelihood_heatmap
+from kraken_df.fusion.mgrs import wgs84_to_mgrs
 from kraken_df.fusion.tracker import FusionTracker
 from kraken_df.models import (
+    AlertChannelConfig,
     AreaConfig,
     AtakTransportConfig,
     BearingReport,
     FusionConfig,
     ScannerConfig,
     ServerAppConfig,
+    StationCalibrateCommand,
     StationMode,
     StationStatus,
     StationTuneCommand,
     TrackState,
     recommended_uca_spacing_m,
 )
+from kraken_df.server.alerts import AlertEngine
+from kraken_df.server.mission import MissionManager, build_kml_document, build_kmz_bytes
 from kraken_df.server.scanner import SynchronizedScanner
 from kraken_df.server.storage import DetectionStore
+from kraken_df.server.tiles import OfflineTileServer
 from kraken_df.simulator.engine import RFSimulator, SimEmitter
 
 logger = logging.getLogger("kraken_df.server")
@@ -72,8 +80,36 @@ class SimMultiEmitterRequest(BaseModel):
     emitters: Optional[list[SimEmitter]] = None
 
 
+class CalibrateRequest(BaseModel):
+    ref_lat: float
+    ref_lon: float
+    station_ids: Optional[list[str]] = None
+    apply: bool = True
+    persist: bool = True
+
+
+class WatchlistCreateRequest(BaseModel):
+    label: str
+    freq_mhz: float
+    tolerance_mhz: float = 0.05
+    cot_type: str = "a-h-G-E-S"
+    priority: str = "high"
+    enabled: bool = True
+
+
+class GeofenceCreateRequest(BaseModel):
+    name: str
+    polygon: list[tuple[float, float]]
+    cot_type: str = "a-h-G-E-S"
+    enabled: bool = True
+
+
+class MissionStartRequest(BaseModel):
+    name: Optional[str] = None
+
+
 class HubState:
-    """Central runtime state coordinating stations, fusion tracker, ATAK publisher, scanner, and dashboards."""
+    """Central runtime state coordinating stations, fusion tracker, ATAK, scanner, alerts, missions, and tiles."""
 
     def __init__(self, config: Optional[ServerAppConfig] = None) -> None:
         self.config = config or load_server_config()
@@ -86,6 +122,20 @@ class HubState:
 
         self.atak = AtakPublisher(self.config.atak)
         self.store = DetectionStore(self.config.db_path)
+        self.alerts = AlertEngine(
+            config=self.config.alerts,
+            watchlist=self.config.watchlist,
+            geofences=self.config.geofences,
+        )
+        self.missions = MissionManager(
+            missions_dir=self.config.missions_dir,
+            persist=(self.config.db_path != ":memory:"),
+        )
+        self.tiles = OfflineTileServer(
+            mbtiles_path=self.config.offline_mbtiles_path,
+            cache_dir=self.config.tile_cache_dir,
+            allow_online_fetch=True,
+        )
 
         self.active_freq_mhz: float = (
             self.config.presets[0].freq_mhz if self.config.presets else 145.000
@@ -164,6 +214,8 @@ class HubState:
     async def stop(self) -> None:
         await self.scanner.stop()
         await self.simulator.stop()
+        if self.missions.recording:
+            self.missions.stop_recording()
         if self._maintenance_task:
             self._maintenance_task.cancel()
             try:
@@ -171,6 +223,8 @@ class HubState:
             except asyncio.CancelledError:
                 pass
         await self.atak.close()
+        await self.alerts.close()
+        await self.tiles.close()
         self.store.close()
 
     async def _scanner_tune(self, cmd: StationTuneCommand) -> dict[str, Any]:
@@ -188,8 +242,7 @@ class HubState:
             await asyncio.sleep(2.0)
 
     async def handle_bearing(self, report: BearingReport) -> Optional[dict[str, Any]]:
-        """Process incoming BearingReport from a KrakenSDR node, fuse, notify scanner, publish to ATAK."""
-        # During synchronized scanning, ignore stale bearings left over from a previous frequency hop
+        """Process incoming BearingReport: fuse, evaluate alerts, record mission, publish to ATAK."""
         if self.scanner.running and (
             abs(report.freq_mhz - self.active_freq_mhz) > self.tracker.config.freq_tolerance_mhz
         ):
@@ -209,13 +262,86 @@ class HubState:
                 freq_tolerance_mhz=self.tracker.config.freq_tolerance_mhz,
             )
 
+        new_alerts = []
         if track is not None:
             if track.state == TrackState.CONFIRMED:
+                track, new_alerts = self.alerts.evaluate_track(track)
+                self.tracker.tracks[track.track_id] = track
                 self.store.record_track(track)
-                await self.atak.publish_track(track)
+                await self.atak.publish_track(track, force=bool(new_alerts))
+                if new_alerts:
+                    await self.alerts.dispatch_notifications(new_alerts)
+
+        if self.missions.recording:
+            self.missions.record_frame(
+                stations=list(self.tracker.stations.values()),
+                tracks=list(self.tracker.tracks.values()),
+                alerts=new_alerts,
+                force=bool(new_alerts),
+            )
 
         await self.broadcast_dashboard_state()
         return track.model_dump(mode="json") if track else None
+
+    async def calibrate_stations(self, req: CalibrateRequest) -> dict[str, Any]:
+        """Compute antenna cal_offset_deg for each active station against a known reference point."""
+        results: list[dict[str, Any]] = []
+        for st_id, st in self.tracker.stations.items():
+            if req.station_ids and st_id not in req.station_ids:
+                continue
+            if st.last_bearing_deg is None:
+                results.append(
+                    {
+                        "station_id": st_id,
+                        "callsign": st.callsign,
+                        "status": "skipped",
+                        "reason": "No recent bearing measurement",
+                    }
+                )
+                continue
+
+            expected = initial_bearing_deg(st.lat, st.lon, req.ref_lat, req.ref_lon)
+            delta = wrap_angle_180(expected - st.last_bearing_deg)
+            new_offset = round(wrap_angle_180(st.cal_offset_deg + delta), 2)
+            pushed_ws = False
+
+            if req.apply:
+                st.cal_offset_deg = new_offset
+                ws = self.station_sockets.get(st_id)
+                if ws is not None:
+                    try:
+                        cmd = StationCalibrateCommand(
+                            cal_offset_deg=new_offset,
+                            persist=req.persist,
+                        )
+                        await ws.send_json(cmd.model_dump(mode="json"))
+                        pushed_ws = True
+                    except Exception:
+                        pass
+
+            results.append(
+                {
+                    "station_id": st_id,
+                    "callsign": st.callsign,
+                    "status": "applied" if req.apply else "preview",
+                    "measured_bearing_deg": round(st.last_bearing_deg, 2),
+                    "expected_bearing_deg": round(expected, 2),
+                    "delta_deg": round(delta, 2),
+                    "new_cal_offset_deg": new_offset,
+                    "pushed_to_edge_ws": pushed_ws,
+                }
+            )
+
+        if req.apply:
+            await self.broadcast_dashboard_state()
+
+        return {
+            "ref_lat": req.ref_lat,
+            "ref_lon": req.ref_lon,
+            "ref_mgrs": wgs84_to_mgrs(req.ref_lat, req.ref_lon),
+            "applied": req.apply,
+            "stations": results,
+        }
 
     async def broadcast_tune(
         self, cmd: StationTuneCommand, from_scanner: bool = False
@@ -270,6 +396,9 @@ class HubState:
             "datapackage_info": self.last_datapackage_info,
             "recent_cot": list(self.atak.recent_cot)[:12],
             "scanner": self.scanner.state_dict(),
+            "alerts": self.alerts.state_dict(),
+            "missions": self.missions.status_dict(),
+            "tiles": self.tiles.status_dict(),
             "simulator": self.simulator.state_dict(),
         }
 
@@ -300,7 +429,7 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
 
     application = FastAPI(
         title="KrakenSDR 3-Station VHF/UHF DF & ATAK Fusion Server",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     application.state.hub = hub
@@ -592,6 +721,208 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
         reports = await hub.simulator.step_once()
         return {"generated": len(reports), "tracks": [t.model_dump(mode="json") for t in hub.tracker.tracks.values()]}
 
+    # --- 2D Likelihood Heatmap Endpoint ---
+    @application.get("/api/v1/heatmap")
+    async def get_heatmap(
+        grid_size: int = 34,
+        span_km: Optional[float] = None,
+        freq_mhz: Optional[float] = None,
+    ) -> dict[str, Any]:
+        reports = hub.tracker.get_active_bearings(freq_mhz=freq_mhz)
+        center = (hub.area.center_lat, hub.area.center_lon) if len(reports) < 2 else None
+        return compute_likelihood_heatmap(
+            reports=reports,
+            grid_size=grid_size,
+            span_km=span_km,
+            center_hint=center,
+        )
+
+    # --- 1-Click Field Calibration Wizard ---
+    @application.post("/api/v1/calibrate")
+    async def calibrate_stations(req: CalibrateRequest) -> dict[str, Any]:
+        return await hub.calibrate_stations(req)
+
+    # --- Watchlist, Geofence & Alert Channels ---
+    @application.get("/api/v1/alerts")
+    async def get_alerts_state() -> dict[str, Any]:
+        return hub.alerts.state_dict()
+
+    @application.put("/api/v1/alerts/config")
+    async def update_alerts_config(cfg: AlertChannelConfig) -> dict[str, Any]:
+        # Preserve existing telegram_bot_token if masked/empty in UI update
+        if (
+            cfg.telegram_bot_token
+            and ("..." in cfg.telegram_bot_token or cfg.telegram_bot_token == "***")
+            and hub.alerts.config.telegram_bot_token
+        ):
+            cfg.telegram_bot_token = hub.alerts.config.telegram_bot_token
+        hub.alerts.update_config(cfg)
+        await hub.broadcast_dashboard_state()
+        return hub.alerts.state_dict()
+
+    @application.post("/api/v1/alerts/watchlist")
+    async def add_watchlist_entry(req: WatchlistCreateRequest) -> dict[str, Any]:
+        entry = hub.alerts.add_watchlist(
+            label=req.label,
+            freq_mhz=req.freq_mhz,
+            tolerance_mhz=req.tolerance_mhz,
+            cot_type=req.cot_type,
+            priority=req.priority,
+            enabled=req.enabled,
+        )
+        await hub.broadcast_dashboard_state()
+        return {"entry": entry.model_dump(mode="json"), "alerts": hub.alerts.state_dict()}
+
+    @application.delete("/api/v1/alerts/watchlist/{entry_id}")
+    async def delete_watchlist_entry(entry_id: str) -> dict[str, Any]:
+        if not hub.alerts.remove_watchlist(entry_id):
+            raise HTTPException(status_code=404, detail="Watchlist entry not found")
+        await hub.broadcast_dashboard_state()
+        return hub.alerts.state_dict()
+
+    @application.post("/api/v1/alerts/geofences")
+    async def add_geofence_zone(req: GeofenceCreateRequest) -> dict[str, Any]:
+        if len(req.polygon) < 3:
+            raise HTTPException(status_code=400, detail="Geofence polygon requires at least 3 vertices")
+        zone = hub.alerts.add_geofence(
+            name=req.name,
+            polygon=req.polygon,
+            cot_type=req.cot_type,
+            enabled=req.enabled,
+        )
+        await hub.broadcast_dashboard_state()
+        return {"zone": zone.model_dump(mode="json"), "alerts": hub.alerts.state_dict()}
+
+    @application.delete("/api/v1/alerts/geofences/{zone_id}")
+    async def delete_geofence_zone(zone_id: str) -> dict[str, Any]:
+        if not hub.alerts.remove_geofence(zone_id):
+            raise HTTPException(status_code=404, detail="Geofence zone not found")
+        await hub.broadcast_dashboard_state()
+        return hub.alerts.state_dict()
+
+    # --- Mission Recorder, Replay & KML/KMZ Export ---
+    @application.get("/api/v1/missions")
+    async def list_missions() -> dict[str, Any]:
+        return hub.missions.status_dict()
+
+    @application.post("/api/v1/missions/start")
+    async def start_mission(req: Optional[MissionStartRequest] = None) -> dict[str, Any]:
+        status = hub.missions.start_recording(name=req.name if req else None)
+        hub.missions.record_frame(
+            stations=list(hub.tracker.stations.values()),
+            tracks=list(hub.tracker.tracks.values()),
+            force=True,
+        )
+        await hub.broadcast_dashboard_state()
+        return status
+
+    @application.post("/api/v1/missions/stop")
+    async def stop_mission() -> dict[str, Any]:
+        summary = hub.missions.stop_recording()
+        await hub.broadcast_dashboard_state()
+        return {"saved": summary, "missions": hub.missions.status_dict()}
+
+    @application.get("/api/v1/missions/{mission_id}")
+    async def get_mission_data(mission_id: str) -> dict[str, Any]:
+        mission = hub.missions.get_mission(mission_id)
+        if mission is None:
+            raise HTTPException(status_code=404, detail="Mission not found")
+        return mission
+
+    @application.delete("/api/v1/missions/{mission_id}")
+    async def delete_mission(mission_id: str) -> dict[str, Any]:
+        if not hub.missions.delete_mission(mission_id):
+            raise HTTPException(status_code=404, detail="Mission not found")
+        await hub.broadcast_dashboard_state()
+        return hub.missions.status_dict()
+
+    @application.get("/api/v1/missions/{mission_id}/export.kml")
+    async def export_mission_kml(mission_id: str) -> Response:
+        kml = hub.missions.export_mission_kml(mission_id)
+        if kml is None:
+            raise HTTPException(status_code=404, detail="Mission not found")
+        return Response(
+            content=kml,
+            media_type="application/vnd.google-earth.kml+xml",
+            headers={"Content-Disposition": f'attachment; filename="{mission_id}.kml"'},
+        )
+
+    @application.get("/api/v1/missions/{mission_id}/export.kmz")
+    async def export_mission_kmz(mission_id: str) -> Response:
+        kml = hub.missions.export_mission_kml(mission_id)
+        if kml is None:
+            raise HTTPException(status_code=404, detail="Mission not found")
+        return Response(
+            content=build_kmz_bytes(kml),
+            media_type="application/vnd.google-earth.kmz",
+            headers={"Content-Disposition": f'attachment; filename="{mission_id}.kmz"'},
+        )
+
+    @application.get("/api/v1/export.kml")
+    async def export_live_kml() -> Response:
+        kml = build_kml_document(
+            name=f"KrakenDF Live ({hub.area.name})",
+            stations=[s.model_dump(mode="json") for s in hub.tracker.stations.values()],
+            tracks=[t.model_dump(mode="json") for t in hub.tracker.tracks.values()],
+        )
+        return Response(
+            content=kml,
+            media_type="application/vnd.google-earth.kml+xml",
+            headers={"Content-Disposition": 'attachment; filename="kraken_df_live.kml"'},
+        )
+
+    @application.get("/api/v1/export.kmz")
+    async def export_live_kmz() -> Response:
+        kml = build_kml_document(
+            name=f"KrakenDF Live ({hub.area.name})",
+            stations=[s.model_dump(mode="json") for s in hub.tracker.stations.values()],
+            tracks=[t.model_dump(mode="json") for t in hub.tracker.tracks.values()],
+        )
+        return Response(
+            content=build_kmz_bytes(kml),
+            media_type="application/vnd.google-earth.kmz",
+            headers={"Content-Disposition": 'attachment; filename="kraken_df_live.kmz"'},
+        )
+
+    # --- Offline Map Tiles (MBTiles + Local Disk Cache + Tactical Grid Fallback) ---
+    @application.get("/tiles/{z}/{x}/{y}.png")
+    async def serve_map_tile(z: int, x: int, y: int) -> Response:
+        data, ctype, src = await hub.tiles.get_tile(z, x, y)
+        return Response(
+            content=data,
+            media_type=ctype,
+            headers={"X-Tile-Source": src, "Cache-Control": "public, max-age=86400"},
+        )
+
+    @application.get("/api/v1/tiles/status")
+    async def get_tiles_status() -> dict[str, Any]:
+        return hub.tiles.status_dict()
+
+    @application.post("/api/v1/tiles/mode")
+    async def set_tiles_mode(allow_online_fetch: bool = Form(...)) -> dict[str, Any]:
+        hub.tiles.allow_online_fetch = allow_online_fetch
+        await hub.broadcast_dashboard_state()
+        return hub.tiles.status_dict()
+
+    @application.post("/api/v1/tiles/mbtiles")
+    async def upload_mbtiles(file: UploadFile = File(...)) -> dict[str, Any]:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty MBTiles file")
+        out_dir = Path(hub.config.tile_cache_dir).parent / "maps"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        fname = Path(file.filename or "offline.mbtiles").name
+        if not fname.lower().endswith(".mbtiles"):
+            fname += ".mbtiles"
+        dest = out_dir / fname
+        dest.write_bytes(raw)
+        try:
+            status = hub.tiles.load_mbtiles(dest)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid MBTiles file: {exc}")
+        await hub.broadcast_dashboard_state()
+        return status
+
     # --- Station WebSocket (Edge Agents connect here) ---
     @application.websocket("/ws/station/{station_id}")
     async def ws_station(websocket: WebSocket, station_id: str) -> None:
@@ -604,20 +935,28 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
                 msg = json.loads(raw)
                 msg_type = msg.get("type")
                 if msg_type == "hello":
+                    lat_v = float(msg.get("lat", hub.area.center_lat))
+                    lon_v = float(msg.get("lon", hub.area.center_lon))
                     st = StationStatus(
                         station_id=station_id,
                         callsign=msg.get("callsign", station_id.upper()),
                         mode=StationMode(msg.get("mode", "fixed")),
                         online=True,
-                        lat=float(msg.get("lat", hub.area.center_lat)),
-                        lon=float(msg.get("lon", hub.area.center_lon)),
+                        lat=lat_v,
+                        lon=lon_v,
+                        mgrs=wgs84_to_mgrs(lat_v, lon_v),
                         alt_m=float(msg.get("alt_m", 0.0)),
                         heading_deg=float(msg.get("heading_deg", 0.0)),
+                        cal_offset_deg=float(msg.get("cal_offset_deg", 0.0)),
                         freq_mhz=hub.active_freq_mhz,
                         ant_spacing_m=float(msg.get("ant_spacing_m", hub.active_ant_spacing_m)),
                         ws_connected=True,
                         gps_fix=bool(msg.get("gps_fix", False)),
                         time_source=str(msg.get("time_source", "UNKNOWN")),
+                        cpu_temp_c=msg.get("cpu_temp_c"),
+                        cpu_load_pct=msg.get("cpu_load_pct"),
+                        mem_used_pct=msg.get("mem_used_pct"),
+                        uptime_sec=msg.get("uptime_sec"),
                     )
                     hub.tracker.register_station(st)
                     await hub.atak.publish_station(st, force=True)
@@ -634,19 +973,30 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
                         }
                     )
                 elif msg_type == "time_sync_report":
-                    hub.tracker.update_station_timesync(
+                    st = hub.tracker.update_station_timesync(
                         station_id=station_id,
                         clock_offset_ms=float(msg.get("clock_offset_ms", 0.0)),
                         rtt_ms=float(msg["rtt_ms"]) if msg.get("rtt_ms") is not None else None,
                         time_source=msg.get("time_source"),
                         gps_fix=msg.get("gps_fix"),
                     )
+                    if st is not None:
+                        if msg.get("cpu_temp_c") is not None:
+                            st.cpu_temp_c = float(msg["cpu_temp_c"])
+                        if msg.get("cpu_load_pct") is not None:
+                            st.cpu_load_pct = float(msg["cpu_load_pct"])
+                        if msg.get("mem_used_pct") is not None:
+                            st.mem_used_pct = float(msg["mem_used_pct"])
+                        if msg.get("uptime_sec") is not None:
+                            st.uptime_sec = float(msg["uptime_sec"])
                     await hub.broadcast_dashboard_state()
                 elif msg_type == "bearing" and isinstance(msg.get("data"), dict):
                     report = BearingReport(**msg["data"])
                     await hub.handle_bearing(report)
                 elif msg_type == "tune_ack":
                     logger.info("Station %s tune ack: %s", station_id, msg)
+                elif msg_type == "calibrate_ack":
+                    logger.info("Station %s calibrate ack: %s", station_id, msg)
         except WebSocketDisconnect:
             pass
         except Exception as exc:

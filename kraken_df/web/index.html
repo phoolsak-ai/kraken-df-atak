@@ -3,16 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KrakenSDR 3-Station VHF/UHF DF &amp; ATAK Fusion</title>
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    crossorigin=""
-  />
-  <script
-    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-    crossorigin=""
-  ></script>
+  <title>KrakenSDR 3-Station VHF/UHF DF &amp; ATAK Tactical Suite</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <style>
     :root {
       --bg: #0b1117;
@@ -39,69 +32,44 @@
       flex-direction: column;
       overflow: hidden;
     }
-
-    /* Top Header / RF Tune Bar */
     header {
       background: var(--panel);
       border-bottom: 1px solid var(--border);
-      padding: 10px 14px;
+      padding: 8px 12px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       z-index: 20;
     }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+    .brand { display: flex; align-items: center; gap: 9px; }
     .brand-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--emerald);
-      box-shadow: 0 0 10px var(--emerald);
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--emerald); box-shadow: 0 0 10px var(--emerald);
     }
     .brand-dot.offline { background: var(--red); box-shadow: 0 0 10px var(--red); }
-    .brand h1 {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 0.4px;
-    }
-    .brand small {
-      color: var(--muted);
-      font-size: 11px;
-      display: block;
-    }
+    .brand h1 { font-size: 14px; font-weight: 700; letter-spacing: 0.4px; }
+    .brand small { color: var(--muted); font-size: 10.5px; display: block; }
 
-    .tune-bar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    select, input[type="number"], input[type="text"] {
+    .tune-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    select, input[type="number"], input[type="text"], input[type="password"] {
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 6px 9px;
-      font-size: 12px;
+      padding: 5px 8px;
+      font-size: 11.5px;
       font-family: var(--mono);
     }
-    input[type="number"]:focus, input[type="text"]:focus, select:focus {
-      outline: none;
-      border-color: var(--cyan);
-    }
+    input:focus, select:focus { outline: none; border-color: var(--cyan); }
     button {
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 6px 11px;
-      font-size: 12px;
+      padding: 5px 9px;
+      font-size: 11.5px;
       font-weight: 600;
       cursor: pointer;
       transition: background 0.15s, border-color 0.15s;
@@ -112,48 +80,77 @@
     button.danger { background: #7f1d1d; border-color: var(--red); color: #fff; }
     button.success { background: #065f46; border-color: var(--emerald); color: #fff; }
     button.warn { background: #78350f; border-color: var(--amber); color: #fff; }
+    button.active-toggle { background: #7c2d12; border-color: var(--orange); color: #fff; }
 
-    /* Main Split Layout */
     main {
       flex: 1;
       display: grid;
-      grid-template-columns: 1fr 410px;
+      grid-template-columns: 1fr 435px;
       min-height: 0;
     }
-    @media (max-width: 980px) {
-      main { grid-template-columns: 1fr; grid-template-rows: 52vh 1fr; }
+    @media (max-width: 1024px) {
+      main { grid-template-columns: 1fr; grid-template-rows: 50vh 1fr; }
     }
 
-    .map-wrap {
-      position: relative;
-      height: 100%;
-      width: 100%;
-      background: #0d1520;
-    }
-    #map {
-      height: 100%;
-      width: 100%;
-      background: #0d1520;
-    }
-    .map-hud {
+    .map-wrap { position: relative; height: 100%; width: 100%; background: #0d1520; }
+    #map { height: 100%; width: 100%; background: #0d1520; }
+
+    .alert-banner {
       position: absolute;
-      bottom: 12px;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 650;
+      background: rgba(127, 29, 29, 0.94);
+      border: 1px solid var(--red);
+      color: #fee2e2;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+      max-width: 90%;
+    }
+    .replay-bar {
+      position: absolute;
+      bottom: 52px;
       left: 12px;
-      z-index: 500;
-      background: rgba(11, 17, 23, 0.88);
-      border: 1px solid var(--border);
+      right: 12px;
+      z-index: 600;
+      background: rgba(11, 17, 23, 0.94);
+      border: 1px solid var(--cyan);
       border-radius: 8px;
       padding: 8px 12px;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-family: var(--mono);
+    }
+    .replay-bar input[type="range"] { flex: 1; }
+
+    .map-hud {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      z-index: 500;
+      background: rgba(11, 17, 23, 0.90);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
       font-size: 11px;
       color: var(--muted);
       backdrop-filter: blur(6px);
       display: flex;
-      gap: 14px;
+      flex-wrap: wrap;
+      gap: 11px;
       align-items: center;
     }
     .hud-item b { color: var(--text); font-family: var(--mono); }
 
-    /* Sidebar */
     aside {
       background: var(--panel);
       border-left: 1px solid var(--border);
@@ -162,19 +159,20 @@
       min-height: 0;
     }
     .tabs {
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
       border-bottom: 1px solid var(--border);
       background: var(--bg);
     }
     .tab {
-      flex: 1;
-      padding: 10px 6px;
+      padding: 9px 3px;
       text-align: center;
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 600;
       color: var(--muted);
       cursor: pointer;
       border-bottom: 2px solid transparent;
+      white-space: nowrap;
     }
     .tab.active {
       color: var(--cyan);
@@ -184,7 +182,7 @@
     .tab-body {
       flex: 1;
       overflow-y: auto;
-      padding: 12px;
+      padding: 10px;
       display: none;
       flex-direction: column;
       gap: 10px;
@@ -195,26 +193,27 @@
       background: var(--panel-2);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 10px 12px;
+      padding: 9px 11px;
     }
     .card-head {
       display: flex;
       justify-content: space-between;
       align-items: center;
       margin-bottom: 6px;
+      gap: 6px;
     }
     .card-title {
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.45px;
       color: var(--muted);
     }
     .badge {
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 9.5px;
       font-weight: 700;
-      padding: 2px 6px;
+      padding: 2px 5px;
       border-radius: 4px;
       text-transform: uppercase;
     }
@@ -222,103 +221,105 @@
     .badge.uhf { background: rgba(249, 115, 22, 0.18); color: var(--orange); border: 1px solid rgba(249, 115, 22, 0.45); }
     .badge.fixed { background: rgba(52, 211, 153, 0.15); color: var(--emerald); }
     .badge.mobile { background: rgba(251, 191, 36, 0.16); color: var(--amber); }
-    .badge.confirmed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
+    .badge.confirmed { background: rgba(239, 68, 68, 0.22); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
     .badge.tentative { background: rgba(251, 191, 36, 0.18); color: var(--amber); }
     .badge.stale { background: rgba(142, 163, 184, 0.18); color: var(--muted); }
 
     .kv-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 4px 10px;
-      font-size: 11px;
+      gap: 3px 8px;
+      font-size: 10.5px;
       font-family: var(--mono);
     }
     .kv-grid span { color: var(--muted); }
     .kv-grid b { color: var(--text); font-weight: 600; }
+    .mgrs-line {
+      margin-top: 4px;
+      padding: 3px 6px;
+      background: #0c141d;
+      border: 1px solid #1e2d3e;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--cyan);
+    }
+    .copy-mini {
+      padding: 1px 6px;
+      font-size: 9.5px;
+      color: var(--muted);
+    }
 
     .form-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin: 6px 0;
-      font-size: 12px;
+      margin: 5px 0;
+      font-size: 11.5px;
     }
     .form-row label { color: var(--muted); }
-    .form-row input[type="text"], .form-row input[type="number"] {
-      width: 190px;
+    .form-row input[type="text"], .form-row input[type="number"], .form-row input[type="password"] {
+      width: 195px;
     }
 
     .cot-log {
       background: #070b10;
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 8px;
+      padding: 7px;
       font-family: var(--mono);
       font-size: 10px;
       color: #93c5fd;
-      max-height: 280px;
+      max-height: 240px;
       overflow-y: auto;
       white-space: pre-wrap;
       word-break: break-all;
     }
-    .cot-entry {
-      border-bottom: 1px solid #17212e;
-      padding-bottom: 6px;
-      margin-bottom: 6px;
-    }
+    .cot-entry { border-bottom: 1px solid #17212e; padding-bottom: 5px; margin-bottom: 5px; }
     .cot-meta { color: var(--emerald); margin-bottom: 2px; }
-    .empty { color: var(--muted); font-size: 12px; text-align: center; padding: 14px 6px; }
-    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .empty { color: var(--muted); font-size: 11.5px; text-align: center; padding: 12px 6px; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
 
     .scan-bar-wrap {
-      height: 6px;
-      width: 100%;
-      background: #0a1017;
-      border-radius: 999px;
-      overflow: hidden;
-      margin: 6px 0 8px 0;
-      border: 1px solid var(--border);
+      height: 6px; width: 100%; background: #0a1017;
+      border-radius: 999px; overflow: hidden; margin: 6px 0 8px 0; border: 1px solid var(--border);
     }
     .scan-bar-fill {
-      height: 100%;
-      width: 0%;
+      height: 100%; width: 0%;
       background: linear-gradient(90deg, var(--cyan), var(--emerald));
       transition: width 0.2s linear;
     }
-    .scan-bar-fill.holding {
-      background: linear-gradient(90deg, var(--amber), var(--orange));
-    }
+    .scan-bar-fill.holding { background: linear-gradient(90deg, var(--amber), var(--orange)); }
     .hop-row {
       display: grid;
-      grid-template-columns: 20px 1fr auto auto;
+      grid-template-columns: 18px 1fr auto auto;
       align-items: center;
       gap: 6px;
-      padding: 6px 7px;
+      padding: 5px 6px;
       border-radius: 6px;
       border: 1px solid transparent;
       border-top-color: var(--border);
       font-size: 11px;
     }
-    .hop-row.active-hop {
-      background: rgba(34, 211, 238, 0.12);
-      border-color: var(--cyan);
-    }
-    .hop-row.holding-hop {
-      background: rgba(249, 115, 22, 0.16);
-      border-color: var(--orange);
-    }
-    .hop-meta {
-      font-family: var(--mono);
-      color: var(--muted);
-      font-size: 10px;
-    }
-    .icon-btn {
-      padding: 2px 6px;
-      font-size: 10px;
-      color: var(--muted);
-    }
+    .hop-row.active-hop { background: rgba(34, 211, 238, 0.12); border-color: var(--cyan); }
+    .hop-row.holding-hop { background: rgba(249, 115, 22, 0.16); border-color: var(--orange); }
+    .hop-meta { font-family: var(--mono); color: var(--muted); font-size: 10px; }
+    .icon-btn { padding: 2px 6px; font-size: 10px; color: var(--muted); }
     .icon-btn:hover { color: var(--red); border-color: var(--red); }
+
+    .list-item {
+      border-top: 1px solid var(--border);
+      padding: 6px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
   </style>
 </head>
 <body>
@@ -326,20 +327,23 @@
     <div class="brand">
       <div id="wsDot" class="brand-dot offline"></div>
       <div>
-        <h1>KRAKEN-DF 3-STATION FUSION &amp; ATAK</h1>
-        <small>VHF / UHF Distributed Direction Finding &bull; MLE Triangulation &bull; CoT 2.0</small>
+        <h1>KRAKEN-DF 3-STATION TACTICAL SUITE</h1>
+        <small>VHF/UHF MLE + Kalman &bull; MGRS &bull; Heatmap &bull; Alerts &bull; ATAK CoT 2.0</small>
       </div>
     </div>
 
     <div class="tune-bar">
-      <select id="presetSelect" title="VHF / UHF Presets"></select>
-      <input id="freqInput" type="number" step="0.001" min="24" max="1766" value="145.000" style="width:105px" title="Frequency (MHz)" />
+      <select id="presetSelect" title="VHF / UHF Presets" style="max-width:210px;"></select>
+      <input id="freqInput" type="number" step="0.001" min="24" max="1766" value="138.000" style="width:94px" title="Frequency (MHz)" />
       <span style="font-size:11px;color:var(--muted)">MHz</span>
-      <input id="spacingInput" type="number" step="0.01" min="0.05" max="3.0" value="0.78" style="width:74px" title="UCA Spacing (m)" />
+      <input id="spacingInput" type="number" step="0.01" min="0.05" max="3.0" value="0.82" style="width:64px" title="UCA Spacing (m)" />
       <span style="font-size:11px;color:var(--muted)">m</span>
-      <button class="primary" onclick="syncTune()">Sync 3 Stations</button>
+      <button class="primary" onclick="syncTune()">Sync 3</button>
       <button id="scanToggleBtn" class="warn" onclick="toggleScanner()">Auto Scan</button>
-      <button id="simToggleBtn" class="success" onclick="toggleSimulator()">Start 3-Station Sim</button>
+      <button id="heatToggleBtn" onclick="toggleHeatmap()">Heatmap</button>
+      <button id="recToggleBtn" onclick="toggleRecording()">REC</button>
+      <button id="simToggleBtn" class="success" onclick="toggleSimulator()">Start Sim</button>
+      <button onclick="window.open('/api/v1/export.kmz','_blank')" title="Export KMZ for ATAK / Google Earth">KMZ</button>
       <button onclick="window.open('/api/v1/export.geojson','_blank')">GeoJSON</button>
     </div>
   </header>
@@ -347,47 +351,65 @@
   <main>
     <div class="map-wrap">
       <div id="map"></div>
+
+      <div id="alertBanner" class="alert-banner">
+        <span id="alertBannerText">ALERT</span>
+        <button onclick="document.getElementById('alertBanner').style.display='none'" style="padding:2px 6px;font-size:10px;">Dismiss</button>
+      </div>
+
+      <div id="replayBar" class="replay-bar">
+        <b style="color:var(--cyan)">REPLAY</b>
+        <button id="replayPlayBtn" class="primary" onclick="toggleReplayPlay()">Play</button>
+        <select id="replaySpeed" style="width:58px;">
+          <option value="1">1x</option>
+          <option value="2">2x</option>
+          <option value="5">5x</option>
+        </select>
+        <input type="range" id="replaySlider" min="0" max="0" value="0" oninput="seekReplay(Number(this.value))" />
+        <span id="replayTime">0.0s / 0.0s</span>
+        <button class="danger" onclick="exitReplay()">Exit</button>
+      </div>
+
       <div class="map-hud">
-        <div class="hud-item">FREQ: <b id="hudFreq">145.000 MHz</b></div>
+        <div class="hud-item">FREQ: <b id="hudFreq">138.000 MHz</b></div>
         <div class="hud-item">SCAN: <b id="hudScan" style="color:var(--muted)">OFF</b></div>
         <div class="hud-item">SYNC: <b id="hudSync" style="color:var(--muted)">--</b></div>
-        <div class="hud-item">STATIONS: <b id="hudStations">0</b></div>
-        <div class="hud-item">TARGETS: <b id="hudTargets">0</b></div>
-        <div class="hud-item">ATAK CoT TX: <b id="hudCotTx">0</b></div>
-        <div class="hud-item" id="hudSimHint" style="color:var(--amber);display:none;">
-          Click map to move simulated emitter
-        </div>
+        <div class="hud-item">STN: <b id="hudStations">0</b></div>
+        <div class="hud-item">TGT: <b id="hudTargets">0</b></div>
+        <div class="hud-item">CoT TX: <b id="hudCotTx">0</b></div>
+        <div class="hud-item" id="hudMapMode" style="color:var(--amber);display:none;"></div>
       </div>
     </div>
 
     <aside>
       <div class="tabs">
-        <div class="tab active" onclick="switchTab('ops', this)">Live Ops</div>
-        <div class="tab" onclick="switchTab('scan', this)">Scanner</div>
-        <div class="tab" onclick="switchTab('atak', this)">ATAK CoT</div>
-        <div class="tab" onclick="switchTab('area', this)">Area</div>
-        <div class="tab" onclick="switchTab('sim', this)">Simulator</div>
+        <div class="tab active" onclick="switchTab('ops', this)">Ops</div>
+        <div class="tab" onclick="switchTab('scan', this)">Scan</div>
+        <div class="tab" onclick="switchTab('alerts', this)">Alerts</div>
+        <div class="tab" onclick="switchTab('mission', this)">Mission</div>
+        <div class="tab" onclick="switchTab('atak', this)">ATAK</div>
+        <div class="tab" onclick="switchTab('setup', this)">Setup</div>
       </div>
 
-      <!-- Tab 1: Live Operations -->
+      <!-- Tab 1: Live Ops -->
       <div id="tab-ops" class="tab-body active">
         <div class="card">
           <div class="card-head">
-            <span class="card-title">Detected RF Targets</span>
-            <button onclick="clearTracks()" style="padding:3px 7px;font-size:11px;">Clear</button>
+            <span class="card-title">Detected RF Targets (Kalman + MGRS)</span>
+            <button onclick="clearTracks()" style="padding:2px 7px;font-size:10.5px;">Clear</button>
           </div>
           <div id="targetsList"><div class="empty">Waiting for 2+ intersecting station bearings...</div></div>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <span class="card-title">KrakenSDR Stations (3 Nodes)</span>
+            <span class="card-title">KrakenSDR Stations (Time-Sync &amp; Pi Health)</span>
           </div>
-          <div id="stationsList"><div class="empty">No stations connected yet. Start simulator or connect Edge Agents.</div></div>
+          <div id="stationsList"><div class="empty">No stations connected. Start Sim or connect Edge Agents.</div></div>
         </div>
       </div>
 
-      <!-- Tab 2: Auto Frequency Scanner / Hopping List -->
+      <!-- Tab 2: Scanner -->
       <div id="tab-scan" class="tab-body">
         <div class="card">
           <div class="card-head">
@@ -403,88 +425,145 @@
           <div class="scan-bar-wrap"><div id="scanProgressFill" class="scan-bar-fill"></div></div>
           <div class="btn-row" style="margin-top:4px;">
             <button id="scanStartBtn" class="success" onclick="toggleScanner()">Start Scan</button>
-            <button onclick="skipScanChannel()">Skip Next &raquo;</button>
-            <button onclick="filterScanBand('all')" style="font-size:11px;">All</button>
-            <button onclick="filterScanBand('vhf')" style="font-size:11px;">VHF</button>
-            <button onclick="filterScanBand('uhf')" style="font-size:11px;">UHF</button>
+            <button onclick="skipScanChannel()">Skip &raquo;</button>
+            <button onclick="filterScanBand('all')" style="font-size:10.5px;">All</button>
+            <button onclick="filterScanBand('vhf')" style="font-size:10.5px;">VHF</button>
+            <button onclick="filterScanBand('uhf')" style="font-size:10.5px;">UHF</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-head">
-            <span class="card-title">Hopping List (VHF / UHF)</span>
-          </div>
+          <div class="card-head"><span class="card-title">Hopping List (VHF / UHF)</span></div>
           <div id="hopList"><div class="empty">No channels in hopping list.</div></div>
-
           <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;">
-            <div style="font-size:11px;color:var(--muted);margin-bottom:5px;font-weight:600;">Add Channel to Hopping List</div>
-            <div style="display:grid;grid-template-columns:1fr 90px 66px;gap:5px;margin-bottom:6px;">
-              <input type="text" id="newChLabel" placeholder="Label (e.g. VHF Ops)" />
+            <div style="display:grid;grid-template-columns:1fr 84px 62px;gap:5px;margin-bottom:6px;">
+              <input type="text" id="newChLabel" placeholder="Label" />
               <input type="number" id="newChFreq" step="0.001" placeholder="MHz" />
-              <input type="number" id="newChSpacing" step="0.01" placeholder="UCA m" title="Optional UCA spacing (m)" />
+              <input type="number" id="newChSpacing" step="0.01" placeholder="UCA m" />
             </div>
             <button class="primary" style="width:100%;" onclick="addScanChannel()">+ Add Channel</button>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-head">
-            <span class="card-title">Dwell &amp; Hold-on-Signal Timing</span>
-          </div>
-          <div class="form-row">
-            <label>Dwell / Channel (sec)</label>
-            <input type="number" id="scanDwell" step="0.5" min="0.5" max="120" value="4.0" style="width:100px" />
-          </div>
-          <div class="form-row">
-            <label>Retune Settle (sec)</label>
-            <input type="number" id="scanSettle" step="0.2" min="0" max="15" value="1.0" style="width:100px" />
-          </div>
-          <div class="form-row">
-            <label><input type="checkbox" id="scanHoldEnabled" checked /> Hold on Signal Detection</label>
-          </div>
-          <div class="form-row">
-            <label>Hold / Max Hold (sec)</label>
+          <div class="card-head"><span class="card-title">Dwell &amp; Hold-on-Signal</span></div>
+          <div class="form-row"><label>Dwell / Settle (s)</label>
             <div style="display:flex;gap:5px;">
-              <input type="number" id="scanHoldSec" step="1" min="1" max="120" value="6.0" style="width:65px" />
-              <input type="number" id="scanMaxHoldSec" step="1" min="2" max="300" value="25.0" style="width:65px" />
+              <input type="number" id="scanDwell" step="0.5" value="4.0" style="width:65px" />
+              <input type="number" id="scanSettle" step="0.2" value="1.0" style="width:65px" />
             </div>
           </div>
-          <div class="form-row">
-            <label>Lock UCA Spacing (m, opt)</label>
-            <input type="number" id="scanLockSpacing" step="0.01" min="0.05" max="3.0" placeholder="Auto 0.38&lambda;" style="width:100px" />
+          <div class="form-row"><label><input type="checkbox" id="scanHoldEnabled" checked /> Hold on Signal</label></div>
+          <div class="form-row"><label>Hold / Max Hold (s)</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="scanHoldSec" step="1" value="6.0" style="width:65px" />
+              <input type="number" id="scanMaxHoldSec" step="1" value="25.0" style="width:65px" />
+            </div>
           </div>
-          <div class="btn-row">
-            <button class="primary" onclick="saveScannerConfig()">Save Timing Config</button>
+          <div class="form-row"><label>Lock UCA Spacing (m)</label>
+            <input type="number" id="scanLockSpacing" step="0.01" placeholder="Auto 0.38&lambda;" style="width:110px" />
           </div>
+          <div class="btn-row"><button class="primary" onclick="saveScannerConfig()">Save Timing</button></div>
         </div>
       </div>
 
-      <!-- Tab 3: ATAK CoT Config & Data Package mTLS -->
+      <!-- Tab 3: Alerts (Watchlist, Geofence, Telegram/Webhook) -->
+      <div id="tab-alerts" class="tab-body">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Frequency Watchlist</span><span class="badge confirmed">AUTO HOSTILE</span></div>
+          <div id="watchlistBox"><div class="empty">No watchlist frequencies configured.</div></div>
+          <div style="display:grid;grid-template-columns:1fr 90px;gap:5px;margin-top:8px;">
+            <input type="text" id="wlLabel" placeholder="Alert Name (e.g. Rogue TX)" />
+            <input type="number" id="wlFreq" step="0.001" placeholder="MHz" />
+          </div>
+          <div class="btn-row"><button class="primary" onclick="addWatchlist()">+ Add Watchlist Freq</button></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">Geofence Zones (Restricted Area)</span></div>
+          <div id="geofenceBox"><div class="empty">No geofence polygons defined.</div></div>
+          <div class="form-row" style="margin-top:7px;">
+            <input type="text" id="gfName" placeholder="Zone Name (e.g. HQ Perimeter)" style="width:100%;" />
+          </div>
+          <div class="btn-row">
+            <button id="gfDrawBtn" class="warn" onclick="toggleGeofenceDraw()">Draw Polygon on Map</button>
+            <button id="gfFinishBtn" class="success" style="display:none;" onclick="finishGeofenceDraw()">Save Polygon</button>
+            <button onclick="addQuickGeofenceBox()">+ 3km Box at Map Center</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">Telegram / Webhook Notifications</span></div>
+          <div class="form-row"><label><input type="checkbox" id="alEnabled" checked /> Enable Alert Engine</label>
+            <label><input type="checkbox" id="alSound" checked /> Audio Beep</label>
+          </div>
+          <div class="form-row"><label><input type="checkbox" id="alTgEnabled" /> Telegram Bot</label>
+            <input type="password" id="alTgToken" placeholder="Bot Token (1234:ABC...)" />
+          </div>
+          <div class="form-row"><label>Telegram Chat ID</label>
+            <input type="text" id="alTgChat" placeholder="-100xxxxxxxxxx" />
+          </div>
+          <div class="form-row"><label><input type="checkbox" id="alWhEnabled" /> Webhook URL</label>
+            <input type="text" id="alWhUrl" placeholder="https://hooks.example.com/..." />
+          </div>
+          <div class="form-row"><label>Cooldown (sec)</label>
+            <input type="number" id="alCooldown" value="30" min="1" style="width:100px" />
+          </div>
+          <div class="btn-row"><button class="primary" onclick="saveAlertConfig()">Save Alert Channels</button></div>
+          <div id="alErr" style="font-size:10.5px;color:var(--red);font-family:var(--mono);margin-top:4px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">Recent Alert Events</span></div>
+          <div id="alertEventsBox"><div class="empty">No alerts triggered yet.</div></div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Mission Recorder & Replay + KML/KMZ -->
+      <div id="tab-mission" class="tab-body">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Mission Recorder (AAR)</span>
+            <span id="recBadge" class="badge stale">IDLE</span>
+          </div>
+          <div class="form-row">
+            <input type="text" id="missionName" placeholder="Mission Name (optional)" style="width:100%;" />
+          </div>
+          <div class="kv-grid" style="margin:4px 0;">
+            <div><span>FRAMES:</span> <b id="recFrames">0</b></div>
+            <div><span>DURATION:</span> <b id="recDur">0.0 s</b></div>
+          </div>
+          <div class="btn-row">
+            <button id="recTabBtn" class="danger" onclick="toggleRecording()">Start Recording</button>
+            <button onclick="window.open('/api/v1/export.kml','_blank')">Live KML</button>
+            <button onclick="window.open('/api/v1/export.kmz','_blank')">Live KMZ</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">Saved Missions (Replay / KML / KMZ)</span></div>
+          <div id="missionsList"><div class="empty">No recorded missions yet.</div></div>
+        </div>
+      </div>
+
+      <!-- Tab 5: ATAK CoT & Data Package mTLS -->
       <div id="tab-atak" class="tab-body">
         <div class="card">
           <div class="card-head">
             <span class="card-title">TAK Server Data Package (.zip / .p12)</span>
             <span class="badge vhf">mTLS AUTO</span>
           </div>
-          <p style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
-            Upload ATAK Data Package (<b>.zip</b>) from Official TAK Server / OpenTAKServer / FreeTAKServer, or a standalone client <b>.p12/.pfx</b> certificate to auto-extract mTLS certs &amp; connect.
-          </p>
-          <div class="form-row">
-            <label>Package (.zip / .p12)</label>
+          <div class="form-row"><label>Package (.zip/.p12)</label>
             <input type="file" id="dpFileInput" accept=".zip,.p12,.pfx" style="width:205px;font-size:11px;" />
           </div>
-          <div class="form-row">
-            <label>Optional CA (.p12/.pem)</label>
+          <div class="form-row"><label>Optional CA</label>
             <input type="file" id="dpCaInput" accept=".p12,.pfx,.pem,.crt,.cer" style="width:205px;font-size:11px;" />
           </div>
-          <div class="form-row">
-            <label>Password (opt)</label>
+          <div class="form-row"><label>Password (opt)</label>
             <input type="text" id="dpPassword" placeholder="Auto from .pref / atakatak" />
           </div>
-          <div class="btn-row">
-            <button class="primary" onclick="uploadDataPackage()">Import &amp; Connect mTLS</button>
-          </div>
-          <div id="dpStatus" style="margin-top:7px;font-size:11px;font-family:var(--mono);color:var(--emerald);"></div>
+          <div class="btn-row"><button class="primary" onclick="uploadDataPackage()">Import &amp; Connect mTLS</button></div>
+          <div id="dpStatus" style="margin-top:6px;font-size:10.5px;font-family:var(--mono);color:var(--emerald);"></div>
         </div>
 
         <div class="card">
@@ -492,28 +571,20 @@
             <span class="card-title">ATAK Transport Settings</span>
             <span id="atakStatusBadge" class="badge fixed">ENABLED</span>
           </div>
-
-          <div class="form-row">
-            <label><input type="checkbox" id="atakEnabled" checked /> Enable ATAK CoT Output</label>
-          </div>
-          <div class="form-row">
-            <label><input type="checkbox" id="atakMcastEnabled" checked /> UDP Multicast</label>
+          <div class="form-row"><label><input type="checkbox" id="atakEnabled" checked /> Enable ATAK CoT</label></div>
+          <div class="form-row"><label><input type="checkbox" id="atakMcastEnabled" checked /> UDP Multicast</label>
             <input type="text" id="atakMcastAddr" value="239.2.3.1:6969" />
           </div>
-          <div class="form-row">
-            <label><input type="checkbox" id="atakUcastEnabled" /> UDP Unicast</label>
+          <div class="form-row"><label><input type="checkbox" id="atakUcastEnabled" /> UDP Unicast</label>
             <input type="text" id="atakUcastTargets" placeholder="192.168.1.50:4242" />
           </div>
-          <div class="form-row">
-            <label><input type="checkbox" id="atakTakEnabled" /> TAK Server (TCP/TLS)</label>
+          <div class="form-row"><label><input type="checkbox" id="atakTakEnabled" /> TAK Server</label>
             <input type="text" id="atakTakAddr" placeholder="tak.local:8089" />
           </div>
-          <div class="form-row">
-            <label><input type="checkbox" id="atakTakTls" checked /> Use TLS (mTLS certs)</label>
+          <div class="form-row"><label><input type="checkbox" id="atakTakTls" checked /> Use mTLS</label>
             <span id="takConnState" style="font-size:11px;font-family:var(--mono);color:var(--muted)">IDLE</span>
           </div>
-          <div class="form-row">
-            <label>Target CoT Type</label>
+          <div class="form-row"><label>Default Target CoT</label>
             <select id="atakTargetType">
               <option value="a-u-G-E-S">a-u-G-E-S (Unknown Emitter)</option>
               <option value="a-h-G-E-S">a-h-G-E-S (Hostile Emitter)</option>
@@ -522,97 +593,120 @@
             </select>
           </div>
           <div class="form-row">
-            <label><input type="checkbox" id="atakPubLobs" checked /> Publish LOB Lines</label>
-            <label><input type="checkbox" id="atakPubEllipse" checked /> 95% Error Ellipse</label>
+            <label><input type="checkbox" id="atakPubLobs" checked /> LOB Lines</label>
+            <label><input type="checkbox" id="atakPubEllipse" checked /> 95% Ellipse</label>
           </div>
-
           <div class="btn-row">
             <button class="primary" onclick="saveAtakConfig()">Apply ATAK Config</button>
             <button onclick="sendAtakTest()">Send Test CoT</button>
           </div>
-          <div id="atakErr" style="margin-top:6px;font-size:11px;color:var(--red);font-family:var(--mono);"></div>
+          <div id="atakErr" style="margin-top:5px;font-size:10.5px;color:var(--red);font-family:var(--mono);"></div>
         </div>
 
         <div class="card">
           <div class="card-head">
             <span class="card-title">Live CoT 2.0 XML Stream</span>
-            <span id="cotCounter" style="font-size:11px;font-family:var(--mono);color:var(--cyan)">0 pkts</span>
+            <span id="cotCounter" style="font-size:10.5px;font-family:var(--mono);color:var(--cyan)">0 pkts</span>
           </div>
           <div id="cotLog" class="cot-log">No CoT packets sent yet.</div>
         </div>
       </div>
 
-      <!-- Tab 4: Operating Area & Default Coordinates -->
-      <div id="tab-area" class="tab-body">
+      <!-- Tab 6: Setup (1-Click Calibration, Area, Offline Map, Simulator) -->
+      <div id="tab-setup" class="tab-body">
+        <!-- 1-Click Field Calibration Wizard -->
         <div class="card">
           <div class="card-head">
-            <span class="card-title">Operating Area &amp; Default Map Center</span>
-            <span class="badge fixed">PERSISTED</span>
+            <span class="card-title">1-Click Field Calibration Wizard</span>
+            <span class="badge vhf">AUTO OFFSET</span>
           </div>
-          <p style="font-size:11px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
-            Select a Thailand regional preset or enter your exact field coordinates. Saving persists across restarts and realigns the map &amp; 3-station simulator layout.
+          <p style="font-size:11px;color:var(--muted);margin-bottom:6px;line-height:1.4;">
+            Transmit from a known reference point (or click on map), then calibrate all 3 stations and persist <code>cal_offset_deg</code> to each Edge Agent.
           </p>
-          <div class="form-row">
-            <label>Thailand Region Preset</label>
-            <select id="areaPresetSelect" style="width:205px;"></select>
-          </div>
-          <div class="form-row">
-            <label>Area Name</label>
-            <input type="text" id="areaName" placeholder="Operating Area Name" />
-          </div>
-          <div class="form-row">
-            <label>Center Latitude</label>
-            <input type="number" id="areaLat" step="0.0001" value="13.7563" />
-          </div>
-          <div class="form-row">
-            <label>Center Longitude</label>
-            <input type="number" id="areaLon" step="0.0001" value="100.5018" />
-          </div>
-          <div class="form-row">
-            <label>Map Zoom / Baseline (km)</label>
+          <div class="form-row"><label>Ref Lat / Lon</label>
             <div style="display:flex;gap:5px;">
-              <input type="number" id="areaZoom" min="5" max="18" value="12" style="width:65px" />
-              <input type="number" id="areaBaseline" step="0.5" min="0.5" max="150" value="10.0" style="width:75px" />
+              <input type="number" id="calLat" step="0.0001" placeholder="Lat" style="width:92px" />
+              <input type="number" id="calLon" step="0.0001" placeholder="Lon" style="width:92px" />
             </div>
           </div>
           <div class="btn-row">
-            <button onclick="grabMapCenter()">Use Current Map Center</button>
-            <button class="primary" onclick="saveAreaConfig()">Save Area &amp; Recenter</button>
+            <button id="calPickBtn" class="warn" onclick="toggleCalPick()">Pick Ref on Map</button>
+            <button onclick="runCalibration(false)">Preview</button>
+            <button class="primary" onclick="runCalibration(true)">Apply &amp; Save All 3</button>
           </div>
-          <div id="areaMsg" style="margin-top:6px;font-size:11px;font-family:var(--mono);color:var(--emerald);"></div>
+          <div id="calResult" style="margin-top:6px;font-size:10.5px;font-family:var(--mono);color:var(--cyan);"></div>
         </div>
-      </div>
 
-      <!-- Tab 5: Simulator Controls -->
-      <div id="tab-sim" class="tab-body">
+        <!-- Operating Area -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Operating Area &amp; Default Center</span>
+            <span class="badge fixed">PERSISTED</span>
+          </div>
+          <div class="form-row"><label>Thailand Preset</label>
+            <select id="areaPresetSelect" style="width:200px;"></select>
+          </div>
+          <div class="form-row"><label>Area Name</label><input type="text" id="areaName" /></div>
+          <div class="form-row"><label>Center Lat / Lon</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="areaLat" step="0.0001" value="13.7563" style="width:92px" />
+              <input type="number" id="areaLon" step="0.0001" value="100.5018" style="width:92px" />
+            </div>
+          </div>
+          <div class="form-row"><label>Zoom / Baseline km</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="areaZoom" min="5" max="18" value="12" style="width:65px" />
+              <input type="number" id="areaBaseline" step="0.5" value="10.0" style="width:75px" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button onclick="grabMapCenter()">Use Map Center</button>
+            <button class="primary" onclick="saveAreaConfig()">Save Area</button>
+          </div>
+          <div id="areaMsg" style="margin-top:5px;font-size:10.5px;font-family:var(--mono);color:var(--emerald);"></div>
+        </div>
+
+        <!-- Offline Map Tiles / MBTiles -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Offline Map (MBTiles &amp; Tile Cache)</span>
+            <span id="tileModeBadge" class="badge fixed">CACHE+ONLINE</span>
+          </div>
+          <div class="kv-grid" style="margin-bottom:6px;">
+            <div><span>MBTILES:</span> <b id="tileMbName">None</b></div>
+            <div><span>CACHED TILES:</span> <b id="tileCachedCnt">0</b></div>
+          </div>
+          <div class="form-row"><label>Upload .mbtiles</label>
+            <input type="file" id="mbFileInput" accept=".mbtiles" style="width:195px;font-size:11px;" />
+          </div>
+          <div class="btn-row">
+            <button class="primary" onclick="uploadMbtiles()">Load MBTiles</button>
+            <button id="tileOfflineBtn" onclick="toggleOfflineMapMode()">Switch Offline-Only</button>
+          </div>
+          <div id="tileMsg" style="margin-top:5px;font-size:10.5px;font-family:var(--mono);color:var(--cyan);"></div>
+        </div>
+
+        <!-- 3-Station Simulator -->
         <div class="card">
           <div class="card-head">
             <span class="card-title">3-Station RF Simulator</span>
             <span id="simBadge" class="badge stale">STOPPED</span>
           </div>
-          <p style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.45;">
-            Simulates 2 Fixed stations (<b>DF-ALPHA</b>, <b>DF-BRAVO</b>) + 1 Mobile vehicle station (<b>DF-CHARLIE-MOB</b>) reporting VHF/UHF bearings into the real fusion &amp; ATAK pipeline.
-          </p>
-          <div class="form-row" style="background:rgba(34,211,238,0.08);padding:6px 8px;border-radius:6px;border:1px solid rgba(34,211,238,0.25);">
+          <div class="form-row" style="background:rgba(34,211,238,0.08);padding:5px 7px;border-radius:6px;border:1px solid rgba(34,211,238,0.25);">
             <label style="color:var(--cyan);font-weight:600;">
               <input type="checkbox" id="simMultiMode" onchange="toggleMultiEmitter()" />
               Multi-Emitter Scan Test (VHF 145 + UHF 433.92)
             </label>
           </div>
-          <div class="form-row">
-            <label>Emitter Freq (MHz)</label>
-            <input type="number" id="simFreq" step="0.001" value="145.000" />
+          <div class="form-row"><label>Freq (MHz) / Noise &sigma;</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="simFreq" step="0.001" value="145.000" style="width:95px" />
+              <input type="number" id="simNoise" step="0.5" value="2.0" style="width:65px" />
+            </div>
           </div>
-          <div class="form-row">
-            <label>Bearing Noise (deg &sigma;)</label>
-            <input type="number" id="simNoise" step="0.5" min="0" max="15" value="2.0" />
-          </div>
-          <div class="form-row">
-            <label><input type="checkbox" id="simMoving" /> Moving Emitter (8 m/s)</label>
-          </div>
-          <div class="form-row">
-            <label>Inject Multipath Glitch</label>
-            <select id="simMultipath">
+          <div class="form-row"><label><input type="checkbox" id="simMoving" /> Moving Emitter (Kalman Velocity Test)</label></div>
+          <div class="form-row"><label>Multipath Glitch</label>
+            <select id="simMultipath" style="width:195px;">
               <option value="">None (Clean 3-Station)</option>
               <option value="kraken-1">Station 1 (+35&deg; Reflection)</option>
               <option value="kraken-2">Station 2 (+35&deg; Reflection)</option>
@@ -621,8 +715,8 @@
           </div>
           <div class="btn-row">
             <button class="primary" onclick="applySimEmitter()">Update Emitter</button>
-            <button onclick="quickBand(145.000)">VHF 145 MHz</button>
-            <button onclick="quickBand(433.920)">UHF 433.92 MHz</button>
+            <button onclick="quickBand(145.000)">VHF 145</button>
+            <button onclick="quickBand(433.920)">UHF 433.92</button>
           </div>
         </div>
       </div>
@@ -630,23 +724,41 @@
   </main>
 
   <script>
-    // --- Map initialization ---
-    const map = L.map("map", { zoomControl: true }).setView([13.765, 100.515], 12);
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-      maxZoom: 19,
+    // --- Map initialization (served via local /tiles proxy: MBTiles -> disk cache -> online -> tactical grid) ---
+    const map = L.map("map", { zoomControl: true }).setView([13.7563, 100.5018], 12);
+    const tileLayer = L.tileLayer("/tiles/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap &copy; CARTO | Offline-Cached",
+      maxZoom: 18,
     }).addTo(map);
 
+    const layerHeatmap = L.layerGroup().addTo(map);
+    const layerGeofences = L.layerGroup().addTo(map);
     const layerStations = L.layerGroup().addTo(map);
     const layerLobs = L.layerGroup().addTo(map);
     const layerTargets = L.layerGroup().addTo(map);
     const layerSimTruth = L.layerGroup().addTo(map);
+    const layerDraw = L.layerGroup().addTo(map);
 
     let appState = null;
     let atakFormInitialized = false;
     let scannerFormInitialized = false;
     let areaFormInitialized = false;
+    let alertFormInitialized = false;
     let presetsLoaded = false;
+
+    let heatmapEnabled = false;
+    let lastHeatmapFetch = 0;
+    let lastAlertIdSeen = null;
+
+    // Map pick modes: null | "calibrate" | "geofence"
+    let mapPickMode = null;
+    let gfDraftPts = [];
+
+    // Replay state
+    let replayMission = null;
+    let replayIndex = 0;
+    let replayPlaying = false;
+    let replayTimer = null;
 
     function switchTab(name, el) {
       document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
@@ -655,7 +767,6 @@
       document.getElementById("tab-" + name).classList.add("active");
     }
 
-    // Geodesic helper for LOB rays and error ellipse on Leaflet
     function destPoint(lat, lon, brgDeg, distM) {
       const R = 6371008.8;
       const p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
@@ -681,46 +792,146 @@
       return pts;
     }
 
+    function copyText(txt, btn) {
+      navigator.clipboard?.writeText(txt).catch(() => {});
+      if (btn) { const old = btn.textContent; btn.textContent = "Copied"; setTimeout(() => btn.textContent = old, 1000); }
+    }
+
+    function playAlertBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(1180, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.14, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.36);
+      } catch (_) {}
+    }
+
+    function heatColor(v) {
+      if (v > 0.82) return "#ef4444";
+      if (v > 0.62) return "#f97316";
+      if (v > 0.42) return "#fbbf24";
+      if (v > 0.25) return "#22d3ee";
+      return "#3b82f6";
+    }
+
+    async function refreshHeatmap() {
+      if (!heatmapEnabled || replayMission) return;
+      const now = Date.now();
+      if (now - lastHeatmapFetch < 1100) return;
+      lastHeatmapFetch = now;
+      try {
+        const resp = await fetch("/api/v1/heatmap?grid_size=34");
+        const data = await resp.json();
+        layerHeatmap.clearLayers();
+        const rad = Math.max(80, data.cell_radius_m || 350);
+        (data.points || []).forEach(([lat, lon, val]) => {
+          L.circle([lat, lon], {
+            radius: rad,
+            stroke: false,
+            fillColor: heatColor(val),
+            fillOpacity: Math.min(0.42, val * 0.45),
+            interactive: false,
+          }).addTo(layerHeatmap);
+        });
+      } catch (_) {}
+    }
+
+    function toggleHeatmap() {
+      heatmapEnabled = !heatmapEnabled;
+      const btn = document.getElementById("heatToggleBtn");
+      btn.className = heatmapEnabled ? "active-toggle" : "";
+      if (!heatmapEnabled) layerHeatmap.clearLayers();
+      else { lastHeatmapFetch = 0; refreshHeatmap(); }
+    }
+
+    function renderMapEntities(stations, tracks, lobLengthKm) {
+      layerStations.clearLayers();
+      layerLobs.clearLayers();
+      layerTargets.clearLayers();
+
+      const rejectedMap = {};
+      tracks.forEach(t => (t.bearings || []).forEach(b => { if (b.rejected) rejectedMap[b.station_id] = true; }));
+
+      stations.forEach(st => {
+        const isMob = st.mode === "mobile";
+        const color = st.online ? (isMob ? "#fbbf24" : "#34d399") : "#64748b";
+        L.circleMarker([st.lat, st.lon], {
+          radius: 8, color: "#0b1117", weight: 2, fillColor: color, fillOpacity: 0.95,
+        }).bindTooltip(`${st.callsign} (${st.mode.toUpperCase()}) ${st.mgrs || ""}`, { direction: "top" }).addTo(layerStations);
+
+        if (st.last_bearing_deg !== null && st.last_bearing_deg !== undefined) {
+          const isRej = !!rejectedMap[st.station_id];
+          const endPt = destPoint(st.lat, st.lon, st.last_bearing_deg, (lobLengthKm || 22) * 1000);
+          L.polyline([[st.lat, st.lon], endPt], {
+            color: isRej ? "#ef4444" : (st.last_confidence >= 6 ? "#22d3ee" : "#fbbf24"),
+            weight: isRej ? 1.8 : 2.2, opacity: isRej ? 0.55 : 0.78,
+            dashArray: isRej ? "6,6" : null,
+          }).addTo(layerLobs);
+        }
+      });
+
+      tracks.forEach(t => {
+        const isHostile = (t.cot_type_override || "").startsWith("a-h-") || (t.alert_tags && t.alert_tags.length > 0);
+        const col = isHostile ? "#ef4444" : "#f97316";
+        if (t.ellipse) {
+          const ellPts = ellipseCoords(t.lat, t.lon, t.ellipse.semi_major_m, t.ellipse.semi_minor_m, t.ellipse.angle_deg);
+          L.polygon(ellPts, { color: col, weight: 1.8, fillColor: col, fillOpacity: 0.16 }).addTo(layerTargets);
+        }
+        if (t.history && t.history.length > 1) {
+          L.polyline(t.history, { color: col, weight: 2, opacity: 0.65, dashArray: "3,4" }).addTo(layerTargets);
+        }
+        // Velocity vector arrow on moving targets (Kalman Filter)
+        if (t.speed_mps && t.speed_mps >= 0.8) {
+          const arrowEnd = destPoint(t.lat, t.lon, t.course_deg || 0, Math.min(2500, Math.max(300, t.speed_mps * 45)));
+          L.polyline([[t.lat, t.lon], arrowEnd], { color: "#fde047", weight: 2.6, opacity: 0.9 }).addTo(layerTargets);
+        }
+        const velTxt = (t.speed_mps && t.speed_mps >= 0.8) ? `<br/>Vel: ${(t.speed_mps * 3.6).toFixed(1)} km/h @ ${(t.course_deg || 0).toFixed(0)}&deg;` : "";
+        L.circleMarker([t.lat, t.lon], {
+          radius: isHostile ? 8 : 7, color: "#fff", weight: 2, fillColor: col, fillOpacity: 0.96,
+        }).bindPopup(
+          `<b>${t.callsign}</b><br/>` +
+          `Freq: ${t.freq_mhz.toFixed(4)} MHz (${t.band})<br/>` +
+          `Lat/Lon: ${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}<br/>` +
+          `MGRS: <code>${t.mgrs || ""}</code>${velTxt}<br/>` +
+          `95% CEP: &plusmn;${(t.ellipse?.cep_m || 0).toFixed(0)} m | GDOP: ${t.gdop}`
+        ).addTo(layerTargets);
+      });
+    }
+
     function renderScanner(sc) {
       if (!sc) return;
       const running = !!sc.running;
       const st = (sc.state || "stopped").toUpperCase();
+      document.getElementById("scanToggleBtn").textContent = running ? `Stop (${st})` : "Auto Scan";
+      document.getElementById("scanToggleBtn").className = running ? "danger" : "warn";
+      document.getElementById("scanStartBtn").textContent = running ? "Stop Scan" : "Start Scan";
+      document.getElementById("scanStartBtn").className = running ? "danger" : "success";
 
-      // Header button + Tab button
-      const topBtn = document.getElementById("scanToggleBtn");
-      const tabBtn = document.getElementById("scanStartBtn");
-      topBtn.textContent = running ? `Stop Scan (${st})` : "Auto Scan";
-      topBtn.className = running ? "danger" : "warn";
-      tabBtn.textContent = running ? "Stop Scan" : "Start Scan";
-      tabBtn.className = running ? "danger" : "success";
-
-      // HUD badge
       const hudScan = document.getElementById("hudScan");
       if (running && sc.current_channel) {
         hudScan.textContent = `${st} ${sc.current_channel.freq_mhz.toFixed(3)} (${sc.remaining_sec.toFixed(1)}s)`;
         hudScan.style.color = st === "HOLDING" ? "var(--orange)" : (st === "SETTLING" ? "var(--amber)" : "var(--cyan)");
       } else {
-        hudScan.textContent = "OFF";
-        hudScan.style.color = "var(--muted)";
+        hudScan.textContent = "OFF"; hudScan.style.color = "var(--muted)";
       }
 
-      // Status card
       const badge = document.getElementById("scanStateBadge");
       badge.textContent = st;
       badge.className = "badge " + (st === "HOLDING" ? "uhf" : (st === "SCANNING" ? "vhf" : (st === "SETTLING" ? "mobile" : "stale")));
-
-      document.getElementById("scanCurLabel").textContent = sc.current_channel
-        ? `${sc.current_channel.freq_mhz.toFixed(3)} MHz`
-        : "--";
+      document.getElementById("scanCurLabel").textContent = sc.current_channel ? `${sc.current_channel.freq_mhz.toFixed(3)} MHz` : "--";
       document.getElementById("scanRemSec").textContent = `${(sc.remaining_sec || 0).toFixed(1)} s`;
       document.getElementById("scanEnabledCnt").textContent = `${sc.enabled_count} / ${sc.total_count}`;
       document.getElementById("scanCycles").textContent = sc.cycles_completed || 0;
-
       const fill = document.getElementById("scanProgressFill");
       fill.style.width = `${sc.progress_pct || 0}%`;
       fill.className = "scan-bar-fill" + (st === "HOLDING" ? " holding" : "");
 
-      // Sync scanner timing inputs once on load
       if (!scannerFormInitialized && sc.config) {
         document.getElementById("scanDwell").value = sc.config.dwell_sec;
         document.getElementById("scanSettle").value = sc.config.settle_sec;
@@ -731,40 +942,112 @@
         scannerFormInitialized = true;
       }
 
-      // Render Hopping List
       const channels = (sc.config && sc.config.channels) || [];
-      const hopList = document.getElementById("hopList");
-      if (!channels.length) {
-        hopList.innerHTML = '<div class="empty">No channels in hopping list.</div>';
-        return;
-      }
-      hopList.innerHTML = channels.map(ch => {
-        const isCurrent = running && sc.current_channel_id === ch.channel_id;
-        const rowCls = isCurrent ? (st === "HOLDING" ? "hop-row holding-hop" : "hop-row active-hop") : "hop-row";
+      document.getElementById("hopList").innerHTML = channels.length ? channels.map(ch => {
+        const isCur = running && sc.current_channel_id === ch.channel_id;
+        const cls = isCur ? (st === "HOLDING" ? "hop-row holding-hop" : "hop-row active-hop") : "hop-row";
         const band = (ch.band || (ch.freq_mhz < 300 ? "VHF" : "UHF")).toLowerCase();
-        const spacing = ch.ant_spacing_m ? `${ch.ant_spacing_m.toFixed(2)}m` : "auto";
         return `
-          <div class="${rowCls}">
+          <div class="${cls}">
             <input type="checkbox" ${ch.enabled ? "checked" : ""} onchange="toggleScanChannel('${ch.channel_id}', this.checked)" />
             <div>
               <div style="font-weight:600;color:${ch.enabled ? "var(--text)" : "var(--muted)"};">
-                <span class="badge ${band}" style="margin-right:4px;">${band.toUpperCase()}</span>
-                ${ch.label}
+                <span class="badge ${band}" style="margin-right:4px;">${band.toUpperCase()}</span>${ch.label}
               </div>
-              <div class="hop-meta">${ch.freq_mhz.toFixed(4)} MHz &bull; UCA ${spacing}</div>
+              <div class="hop-meta">${ch.freq_mhz.toFixed(4)} MHz &bull; UCA ${ch.ant_spacing_m ? ch.ant_spacing_m.toFixed(2) + "m" : "auto"}</div>
             </div>
-            <span class="hop-meta" title="Detected hits" style="color:${ch.hit_count > 0 ? "var(--amber)" : "var(--muted)"}">
-              ${ch.hit_count} hits
-            </span>
-            <button class="icon-btn" onclick="deleteScanChannel('${ch.channel_id}')" title="Remove">&times;</button>
+            <span class="hop-meta" style="color:${ch.hit_count > 0 ? "var(--amber)" : "var(--muted)"}">${ch.hit_count} hits</span>
+            <button class="icon-btn" onclick="deleteScanChannel('${ch.channel_id}')">&times;</button>
           </div>`;
-      }).join("");
+      }).join("") : '<div class="empty">No channels in hopping list.</div>';
+    }
+
+    function renderAlerts(al) {
+      if (!al) return;
+      if (!alertFormInitialized && al.config) {
+        document.getElementById("alEnabled").checked = al.config.enabled;
+        document.getElementById("alSound").checked = al.config.sound_alert;
+        document.getElementById("alTgEnabled").checked = al.config.telegram_enabled;
+        document.getElementById("alTgToken").value = al.config.telegram_bot_token || "";
+        document.getElementById("alTgChat").value = al.config.telegram_chat_id || "";
+        document.getElementById("alWhEnabled").checked = al.config.webhook_enabled;
+        document.getElementById("alWhUrl").value = al.config.webhook_url || "";
+        document.getElementById("alCooldown").value = al.config.cooldown_sec || 30;
+        alertFormInitialized = true;
+      }
+      document.getElementById("alErr").textContent = al.last_dispatch_error || "";
+
+      // Watchlist items
+      const wl = al.watchlist || [];
+      document.getElementById("watchlistBox").innerHTML = wl.length ? wl.map(w => `
+        <div class="list-item">
+          <div><b>${w.label}</b> <span class="hop-meta">${w.freq_mhz.toFixed(4)} MHz (&plusmn;${(w.tolerance_mhz*1000).toFixed(0)} kHz)</span></div>
+          <button class="icon-btn" onclick="deleteWatchlist('${w.entry_id}')">&times;</button>
+        </div>`).join("") : '<div class="empty">No watchlist frequencies configured.</div>';
+
+      // Geofence zones + draw on map
+      layerGeofences.clearLayers();
+      const gfs = al.geofences || [];
+      document.getElementById("geofenceBox").innerHTML = gfs.length ? gfs.map(g => {
+        if (g.enabled && g.polygon && g.polygon.length >= 3) {
+          L.polygon(g.polygon, { color: "#ef4444", weight: 2, dashArray: "5,5", fillColor: "#ef4444", fillOpacity: 0.12 })
+            .bindTooltip(`GEOFENCE: ${g.name}`).addTo(layerGeofences);
+        }
+        return `
+          <div class="list-item">
+            <div><b>${g.name}</b> <span class="hop-meta">(${g.polygon.length} pts)</span></div>
+            <button class="icon-btn" onclick="deleteGeofence('${g.zone_id}')">&times;</button>
+          </div>`;
+      }).join("") : '<div class="empty">No geofence polygons defined.</div>';
+
+      // Alert events + banner + audio beep on new event
+      const evs = al.recent_events || [];
+      if (evs.length && evs[0].alert_id !== lastAlertIdSeen) {
+        if (lastAlertIdSeen !== null) {
+          const b = document.getElementById("alertBanner");
+          document.getElementById("alertBannerText").textContent = evs[0].message;
+          b.style.display = "flex";
+          if (al.config && al.config.sound_alert) playAlertBeep();
+        }
+        lastAlertIdSeen = evs[0].alert_id;
+      }
+      document.getElementById("alertEventsBox").innerHTML = evs.length ? evs.map(e => `
+        <div class="cot-entry" style="font-size:10.5px;">
+          <div style="color:#fca5a5;font-weight:700;">[${e.rule_type.toUpperCase()}] ${e.rule_name} &bull; ${e.timestamp.slice(11,19)}Z</div>
+          <div style="color:var(--muted);font-family:var(--mono);">${e.callsign} @ ${e.mgrs || (e.lat.toFixed(4)+","+e.lon.toFixed(4))}</div>
+        </div>`).join("") : '<div class="empty">No alerts triggered yet.</div>';
+    }
+
+    function renderMissions(ms) {
+      if (!ms) return;
+      const rec = !!ms.recording;
+      document.getElementById("recToggleBtn").textContent = rec ? "STOP REC" : "REC";
+      document.getElementById("recToggleBtn").className = rec ? "danger" : "";
+      document.getElementById("recTabBtn").textContent = rec ? "Stop & Save Mission" : "Start Recording";
+      document.getElementById("recBadge").textContent = rec ? "RECORDING" : "IDLE";
+      document.getElementById("recBadge").className = "badge " + (rec ? "confirmed" : "stale");
+      document.getElementById("recFrames").textContent = ms.frame_count || 0;
+      document.getElementById("recDur").textContent = `${(ms.duration_sec || 0).toFixed(1)} s`;
+
+      const list = ms.saved_missions || [];
+      document.getElementById("missionsList").innerHTML = list.length ? list.map(m => `
+        <div class="list-item" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;">
+            <b>${m.name}</b>
+            <span class="hop-meta">${m.frame_count}f &bull; ${m.duration_sec}s</span>
+          </div>
+          <div class="btn-row" style="margin-top:4px;">
+            <button class="primary" style="padding:2px 7px;font-size:10.5px;" onclick="loadReplay('${m.mission_id}')">Replay</button>
+            <button style="padding:2px 7px;font-size:10.5px;" onclick="window.open('/api/v1/missions/${m.mission_id}/export.kml','_blank')">KML</button>
+            <button style="padding:2px 7px;font-size:10.5px;" onclick="window.open('/api/v1/missions/${m.mission_id}/export.kmz','_blank')">KMZ</button>
+            <button class="icon-btn" onclick="deleteMission('${m.mission_id}')">&times;</button>
+          </div>
+        </div>`).join("") : '<div class="empty">No recorded missions yet.</div>';
     }
 
     function renderState(state) {
       appState = state;
 
-      // Populate presets once
       if (!presetsLoaded && state.presets && state.presets.length) {
         const sel = document.getElementById("presetSelect");
         sel.innerHTML = "";
@@ -784,28 +1067,31 @@
         presetsLoaded = true;
       }
 
-      // Update HUD
       document.getElementById("hudFreq").textContent = `${state.active_freq_mhz.toFixed(3)} MHz`;
       document.getElementById("hudStations").textContent = state.stations.length;
       document.getElementById("hudTargets").textContent = state.tracks.length;
       document.getElementById("hudCotTx").textContent = state.atak_status.packets_sent;
 
-      // Render Scanner UI
       renderScanner(state.scanner);
+      renderAlerts(state.alerts);
+      renderMissions(state.missions);
 
-      const simRunning = state.simulator && state.simulator.running;
-      const simBtn = document.getElementById("simToggleBtn");
-      simBtn.textContent = simRunning ? "Stop Simulator" : "Start 3-Station Sim";
-      simBtn.className = simRunning ? "danger" : "success";
-      document.getElementById("hudSimHint").style.display = simRunning && !state.simulator.multi_emitter_mode ? "block" : "none";
-      const simBadge = document.getElementById("simBadge");
-      simBadge.textContent = simRunning ? "RUNNING" : "STOPPED";
-      simBadge.className = "badge " + (simRunning ? "fixed" : "stale");
-      if (state.simulator) {
-        document.getElementById("simMultiMode").checked = !!state.simulator.multi_emitter_mode;
+      // Tiles status
+      if (state.tiles) {
+        document.getElementById("tileMbName").textContent = state.tiles.mbtiles_loaded ? (state.tiles.mbtiles_name || "Loaded") : "None";
+        document.getElementById("tileCachedCnt").textContent = state.tiles.cached_tiles;
+        const onl = !!state.tiles.allow_online_fetch;
+        document.getElementById("tileModeBadge").textContent = state.tiles.mbtiles_loaded ? "MBTILES" : (onl ? "CACHE+ONLINE" : "OFFLINE-ONLY");
+        document.getElementById("tileOfflineBtn").textContent = onl ? "Switch Offline-Only" : "Allow Online Cache";
       }
 
-      // Populate area presets & center map once on initial load
+      const simRunning = state.simulator && state.simulator.running;
+      document.getElementById("simToggleBtn").textContent = simRunning ? "Stop Sim" : "Start Sim";
+      document.getElementById("simToggleBtn").className = simRunning ? "danger" : "success";
+      document.getElementById("simBadge").textContent = simRunning ? "RUNNING" : "STOPPED";
+      document.getElementById("simBadge").className = "badge " + (simRunning ? "fixed" : "stale");
+      if (state.simulator) document.getElementById("simMultiMode").checked = !!state.simulator.multi_emitter_mode;
+
       if (!areaFormInitialized && state.area) {
         const aSel = document.getElementById("areaPresetSelect");
         aSel.innerHTML = '<option value="">-- Custom Coordinates --</option>';
@@ -835,13 +1121,10 @@
         areaFormInitialized = true;
       }
 
-      // Sync ATAK form once on load
       if (!atakFormInitialized && state.atak_config) {
         syncAtakFormFromConfig(state.atak_config);
         atakFormInitialized = true;
       }
-
-      // Show imported TAK Data Package metadata if present
       if (state.datapackage_info) {
         const dp = state.datapackage_info;
         const exp = dp.client_not_after ? dp.client_not_after.slice(0, 10) : "N/A";
@@ -849,11 +1132,9 @@
           `Loaded [${dp.source_type.toUpperCase()}]: ${dp.host || "manual"}:${dp.port || 8089} | CN=${dp.client_subject_cn || "N/A"} | Exp=${exp} | CAs=${dp.ca_count}`;
       }
 
-      // ATAK Status & XML log
       document.getElementById("cotCounter").textContent = `${state.atak_status.packets_sent} pkts`;
       document.getElementById("takConnState").textContent = state.atak_status.tak_server.enabled
-        ? (state.atak_status.tak_server.connected ? "CONNECTED" : "DISCONNECTED")
-        : "DISABLED";
+        ? (state.atak_status.tak_server.connected ? "CONNECTED" : "DISCONNECTED") : "DISABLED";
       document.getElementById("atakErr").textContent = state.atak_status.last_error || "";
 
       const cotLog = document.getElementById("cotLog");
@@ -864,56 +1145,39 @@
         }).join("");
       }
 
-      // Render Map Layers
-      layerStations.clearLayers();
-      layerLobs.clearLayers();
-      layerTargets.clearLayers();
-      layerSimTruth.clearLayers();
-
-      // Track rejected stations from newest track
-      const rejectedMap = {};
-      state.tracks.forEach(t => {
-        (t.bearings || []).forEach(b => { if (b.rejected) rejectedMap[b.station_id] = true; });
-      });
-
-      // Stations + LOBs
-      const stHtml = state.stations.map(st => {
-        const isMob = st.mode === "mobile";
-        const color = st.online ? (isMob ? "#fbbf24" : "#34d399") : "#64748b";
-        const marker = L.circleMarker([st.lat, st.lon], {
-          radius: 8,
-          color: "#0b1117",
-          weight: 2,
-          fillColor: color,
-          fillOpacity: 0.95,
-        }).addTo(layerStations);
-        marker.bindTooltip(`${st.callsign} (${st.mode.toUpperCase()})`, { direction: "top" });
-
-        // LOB Ray
-        if (st.last_bearing_deg !== null && st.last_bearing_deg !== undefined) {
-          const isRej = !!rejectedMap[st.station_id];
-          const endPt = destPoint(st.lat, st.lon, st.last_bearing_deg, (state.atak_config.lob_length_km || 20) * 1000);
-          L.polyline([[st.lat, st.lon], endPt], {
-            color: isRej ? "#ef4444" : (st.last_confidence >= 6 ? "#22d3ee" : "#fbbf24"),
-            weight: isRej ? 1.8 : 2.3,
-            opacity: isRej ? 0.55 : 0.8,
-            dashArray: isRej ? "6,6" : null,
-          }).addTo(layerLobs);
+      // Render live map entities (unless in Replay mode)
+      if (!replayMission) {
+        renderMapEntities(state.stations, state.tracks, state.atak_config?.lob_length_km);
+        layerSimTruth.clearLayers();
+        if (simRunning && state.simulator) {
+          const truthList = state.simulator.multi_emitter_mode
+            ? (state.simulator.emitters || []) : (state.simulator.emitter ? [state.simulator.emitter] : []);
+          truthList.forEach(e => {
+            L.circleMarker([e.lat, e.lon], {
+              radius: 5, color: "#a855f7", weight: 2, fillColor: "#a855f7", fillOpacity: 0.35,
+            }).bindTooltip(`SIM TRUTH: ${e.label || e.emitter_id} (${e.freq_mhz.toFixed(3)} MHz)`).addTo(layerSimTruth);
+          });
         }
+        if (heatmapEnabled) refreshHeatmap();
+      }
 
+      // Station Cards (MGRS + Time-Sync + Pi Hardware Health)
+      document.getElementById("stationsList").innerHTML = state.stations.length ? state.stations.map(st => {
         const syncQ = st.time_sync_quality || "unknown";
         const syncColor = syncQ === "locked" ? "var(--emerald)" : (syncQ === "degraded" ? "var(--amber)" : (syncQ === "drifted" ? "var(--red)" : "var(--muted)"));
         const offTxt = (st.clock_offset_ms !== null && st.clock_offset_ms !== undefined)
-          ? (Math.abs(st.clock_offset_ms) >= 1000
-              ? `${(st.clock_offset_ms / 1000).toFixed(1)}s`
-              : `${st.clock_offset_ms >= 0 ? "+" : ""}${st.clock_offset_ms.toFixed(0)}ms`)
+          ? (Math.abs(st.clock_offset_ms) >= 1000 ? `${(st.clock_offset_ms / 1000).toFixed(1)}s` : `${st.clock_offset_ms >= 0 ? "+" : ""}${st.clock_offset_ms.toFixed(0)}ms`)
           : "--";
-        const compTag = st.clock_compensated ? " COMP" : "";
+        const temp = st.cpu_temp_c;
+        const tempColor = temp == null ? "var(--muted)" : (temp >= 80 ? "var(--red)" : (temp >= 68 ? "var(--amber)" : "var(--emerald)"));
+        const piStr = temp != null
+          ? `<b style="color:${tempColor}">${temp.toFixed(0)}&deg;C</b> / ${st.cpu_load_pct?.toFixed(0) ?? "--"}% / RAM ${st.mem_used_pct?.toFixed(0) ?? "--"}%`
+          : "--";
 
         return `
           <div style="border-top:1px solid var(--border);padding-top:7px;margin-top:7px;">
-            <div class="card-head" style="margin-bottom:4px;">
-              <b style="font-size:12px;">${st.callsign}</b>
+            <div class="card-head" style="margin-bottom:3px;">
+              <b style="font-size:11.5px;">${st.callsign}</b>
               <div>
                 <span class="badge ${st.mode}">${st.mode}</span>
                 <span class="badge ${st.online ? "fixed" : "stale"}">${st.online ? "ONLINE" : "OFFLINE"}</span>
@@ -921,271 +1185,366 @@
             </div>
             <div class="kv-grid">
               <div><span>POS:</span> <b>${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}</b></div>
-              <div><span>HDG:</span> <b>${st.heading_deg.toFixed(0)}&deg;</b></div>
+              <div><span>HDG / CAL:</span> <b>${st.heading_deg.toFixed(0)}&deg; / ${(st.cal_offset_deg || 0).toFixed(1)}&deg;</b></div>
               <div><span>LOB:</span> <b>${st.last_bearing_deg !== null ? st.last_bearing_deg.toFixed(1) + "&deg;" : "--"}</b></div>
-              <div><span>CONF / PWR:</span> <b>${st.last_confidence !== null ? st.last_confidence.toFixed(1) : "--"} / ${st.last_power_db !== null ? st.last_power_db.toFixed(0) + " dB" : "--"}</b></div>
-              <div><span>TIME:</span> <b style="color:${syncColor}">${st.time_source || "LOCAL"} (${offTxt}${compTag})</b></div>
+              <div><span>CONF/PWR:</span> <b>${st.last_confidence !== null ? st.last_confidence.toFixed(1) : "--"} / ${st.last_power_db !== null ? st.last_power_db.toFixed(0) + "dB" : "--"}</b></div>
+              <div><span>TIME:</span> <b style="color:${syncColor}">${st.time_source || "LOCAL"} (${offTxt}${st.clock_compensated ? " COMP" : ""})</b></div>
               <div><span>GPS:</span> <b style="color:${st.gps_fix ? "var(--emerald)" : "var(--amber)"}">${st.gps_fix ? "LOCK" : "NO FIX"}</b></div>
+              <div style="grid-column:span 2;"><span>PI HEALTH:</span> ${piStr}</div>
             </div>
           </div>`;
-      }).join("");
-      document.getElementById("stationsList").innerHTML = stHtml || '<div class="empty">No stations connected yet.</div>';
+      }).join("") : '<div class="empty">No stations connected yet.</div>';
 
-      // Update Map HUD Time-Sync summary
+      // HUD Time-Sync summary
       const hudSync = document.getElementById("hudSync");
-      if (!state.stations.length) {
-        hudSync.textContent = "--";
-        hudSync.style.color = "var(--muted)";
-      } else {
+      if (!state.stations.length) { hudSync.textContent = "--"; hudSync.style.color = "var(--muted)"; }
+      else {
         const drifted = state.stations.filter(s => s.time_sync_quality === "drifted").length;
         const degraded = state.stations.filter(s => s.time_sync_quality === "degraded").length;
         const locked = state.stations.filter(s => s.time_sync_quality === "locked").length;
-        if (drifted > 0) {
-          hudSync.textContent = `DRIFT (${drifted} COMP)`;
-          hudSync.style.color = "var(--red)";
-        } else if (degraded > 0) {
-          hudSync.textContent = `WARN (${degraded})`;
-          hudSync.style.color = "var(--amber)";
-        } else {
-          hudSync.textContent = `${locked}/${state.stations.length} LOCKED`;
-          hudSync.style.color = "var(--emerald)";
-        }
+        if (drifted > 0) { hudSync.textContent = `DRIFT (${drifted})`; hudSync.style.color = "var(--red)"; }
+        else if (degraded > 0) { hudSync.textContent = `WARN (${degraded})`; hudSync.style.color = "var(--amber)"; }
+        else { hudSync.textContent = `${locked}/${state.stations.length} OK`; hudSync.style.color = "var(--emerald)"; }
       }
 
-      // Targets + Error Ellipses + History
-      const trkHtml = state.tracks.map(t => {
-        const ellPts = ellipseCoords(t.lat, t.lon, t.ellipse.semi_major_m, t.ellipse.semi_minor_m, t.ellipse.angle_deg);
-        L.polygon(ellPts, {
-          color: "#f97316",
-          weight: 1.8,
-          fillColor: "#f97316",
-          fillOpacity: 0.16,
-        }).addTo(layerTargets);
-
-        if (t.history && t.history.length > 1) {
-          L.polyline(t.history, { color: "#f97316", weight: 2, opacity: 0.65, dashArray: "3,4" }).addTo(layerTargets);
-        }
-
-        const tMarker = L.circleMarker([t.lat, t.lon], {
-          radius: 7,
-          color: "#fff",
-          weight: 2,
-          fillColor: "#ef4444",
-          fillOpacity: 0.95,
-        }).addTo(layerTargets);
-        tMarker.bindPopup(
-          `<b>${t.callsign}</b><br/>` +
-          `Freq: ${t.freq_mhz.toFixed(4)} MHz (${t.band})<br/>` +
-          `Pos: ${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}<br/>` +
-          `95% CEP: ${t.ellipse.cep_m.toFixed(0)} m | GDOP: ${t.gdop}<br/>` +
-          `RMS Res: ${t.rms_residual_deg.toFixed(1)}&deg; | Stations: ${t.num_stations}`
-        );
-
+      // Target Cards (with MGRS Copy + Kalman Speed/Heading + Alert Tags)
+      document.getElementById("targetsList").innerHTML = state.tracks.length ? state.tracks.map(t => {
+        const velTxt = (t.speed_mps && t.speed_mps >= 0.8)
+          ? `${(t.speed_mps * 3.6).toFixed(1)} km/h @ ${(t.course_deg || 0).toFixed(0)}&deg;`
+          : "Stationary";
+        const tagsHtml = (t.alert_tags && t.alert_tags.length)
+          ? `<div style="margin-bottom:4px;">${t.alert_tags.map(tg => `<span class="badge confirmed" style="margin-right:3px;">${tg}</span>`).join("")}</div>`
+          : "";
         return `
           <div style="border-top:1px solid var(--border);padding-top:7px;margin-top:7px;">
-            <div class="card-head" style="margin-bottom:4px;">
-              <b style="font-size:12px;color:#fca5a5;">${t.callsign}</b>
+            <div class="card-head" style="margin-bottom:3px;">
+              <b style="font-size:11.5px;color:#fca5a5;">${t.callsign}</b>
               <div>
                 <span class="badge ${t.band.toLowerCase()}">${t.band}</span>
                 <span class="badge ${t.state}">${t.state}</span>
               </div>
             </div>
+            ${tagsHtml}
             <div class="kv-grid">
               <div><span>LAT/LON:</span> <b>${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}</b></div>
               <div><span>95% CEP:</span> <b>&plusmn;${t.ellipse.cep_m.toFixed(0)} m</b></div>
-              <div><span>GDOP / RMS:</span> <b>${t.gdop} / ${t.rms_residual_deg.toFixed(1)}&deg;</b></div>
-              <div><span>STN / HITS:</span> <b>${t.num_stations} / ${t.hit_count}</b></div>
+              <div><span>VEL:</span> <b style="color:var(--amber)">${velTxt}</b></div>
+              <div><span>GDOP/STN:</span> <b>${t.gdop} / ${t.num_stations}</b></div>
             </div>
+            ${t.mgrs ? `<div class="mgrs-line"><span>MGRS: ${t.mgrs}</span><button class="copy-mini" onclick="copyText('${t.mgrs}', this)">Copy</button></div>` : ""}
           </div>`;
-      }).join("");
-      document.getElementById("targetsList").innerHTML = trkHtml || '<div class="empty">Waiting for 2+ intersecting station bearings...</div>';
+      }).join("") : '<div class="empty">Waiting for 2+ intersecting station bearings...</div>';
+    }
 
-      // Show true simulated emitter crosshair(s) when simulator is active
-      if (simRunning && state.simulator) {
-        const truthList = state.simulator.multi_emitter_mode
-          ? (state.simulator.emitters || [])
-          : (state.simulator.emitter ? [state.simulator.emitter] : []);
-        truthList.forEach(e => {
-          L.circleMarker([e.lat, e.lon], {
-            radius: 5,
-            color: "#a855f7",
-            weight: 2,
-            fillColor: "#a855f7",
-            fillOpacity: 0.35,
-          }).bindTooltip(`SIM TRUTH: ${e.label || e.emitter_id} (${e.freq_mhz.toFixed(3)} MHz)`).addTo(layerSimTruth);
-        });
+    // --- Map Click Handler (Calibration Pick / Geofence Draw / Simulator Emitter Move) ---
+    function updateHudMapHint() {
+      const el = document.getElementById("hudMapMode");
+      if (mapPickMode === "calibrate") {
+        el.textContent = "CALIBRATE: Click reference TX location on map";
+        el.style.display = "block";
+      } else if (mapPickMode === "geofence") {
+        el.textContent = `GEOFENCE: Click map to add polygon vertices (${gfDraftPts.length} pts)`;
+        el.style.display = "block";
+      } else {
+        el.style.display = "none";
       }
     }
 
-    // Click map to move simulated emitter when running in single-emitter mode
     map.on("click", async (ev) => {
-      if (!appState || !appState.simulator || !appState.simulator.running || appState.simulator.multi_emitter_mode) return;
-      const e = { ...appState.simulator.emitter, lat: Number(ev.latlng.lat.toFixed(6)), lon: Number(ev.latlng.lng.toFixed(6)) };
-      await fetch("/api/v1/simulator/emitter", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(e),
-      });
+      const lat = Number(ev.latlng.lat.toFixed(6));
+      const lon = Number(ev.latlng.lng.toFixed(6));
+
+      if (mapPickMode === "calibrate") {
+        document.getElementById("calLat").value = lat;
+        document.getElementById("calLon").value = lon;
+        mapPickMode = null;
+        document.getElementById("calPickBtn").textContent = "Pick Ref on Map";
+        updateHudMapHint();
+        layerDraw.clearLayers();
+        L.circleMarker([lat, lon], { radius: 7, color: "#22d3ee", weight: 2, fillOpacity: 0.4 })
+          .bindTooltip("Calibration Reference TX").addTo(layerDraw);
+        return;
+      }
+
+      if (mapPickMode === "geofence") {
+        gfDraftPts.push([lat, lon]);
+        layerDraw.clearLayers();
+        gfDraftPts.forEach(p => L.circleMarker(p, { radius: 5, color: "#ef4444", fillOpacity: 0.8 }).addTo(layerDraw));
+        if (gfDraftPts.length >= 2) L.polygon(gfDraftPts, { color: "#ef4444", weight: 2, dashArray: "4,4" }).addTo(layerDraw);
+        updateHudMapHint();
+        return;
+      }
+
+      if (!replayMission && appState?.simulator?.running && !appState.simulator.multi_emitter_mode) {
+        const e = { ...appState.simulator.emitter, lat, lon };
+        await fetch("/api/v1/simulator/emitter", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(e),
+        });
+      }
     });
 
-    async function syncTune() {
-      const freq = parseFloat(document.getElementById("freqInput").value);
-      const spacing = parseFloat(document.getElementById("spacingInput").value);
-      await fetch("/api/v1/tune", {
+    // --- Calibration Wizard ---
+    function toggleCalPick() {
+      mapPickMode = (mapPickMode === "calibrate") ? null : "calibrate";
+      document.getElementById("calPickBtn").textContent = mapPickMode === "calibrate" ? "Cancel Pick" : "Pick Ref on Map";
+      updateHudMapHint();
+    }
+
+    async function runCalibration(apply) {
+      const ref_lat = parseFloat(document.getElementById("calLat").value);
+      const ref_lon = parseFloat(document.getElementById("calLon").value);
+      if (isNaN(ref_lat) || isNaN(ref_lon)) {
+        document.getElementById("calResult").textContent = "Enter or pick Ref Lat/Lon first.";
+        return;
+      }
+      const resp = await fetch("/api/v1/calibrate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ freq_mhz: freq, ant_spacing_m: spacing }),
+        body: JSON.stringify({ ref_lat, ref_lon, apply, persist: true }),
+      });
+      const data = await resp.json();
+      document.getElementById("calResult").innerHTML = (data.stations || []).map(s =>
+        s.status === "skipped"
+          ? `${s.callsign}: skipped (${s.reason})`
+          : `${s.callsign}: delta ${s.delta_deg >= 0 ? "+" : ""}${s.delta_deg}&deg; -> offset ${s.new_cal_offset_deg}&deg; [${s.status.toUpperCase()}]`
+      ).join("<br/>") || "No stations available.";
+    }
+
+    // --- Alerts / Watchlist / Geofence Actions ---
+    async function addWatchlist() {
+      const label = document.getElementById("wlLabel").value.trim();
+      const freq_mhz = parseFloat(document.getElementById("wlFreq").value);
+      if (!freq_mhz || isNaN(freq_mhz)) return;
+      await fetch("/api/v1/alerts/watchlist", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: label || `${freq_mhz.toFixed(3)} MHz`, freq_mhz }),
+      });
+      document.getElementById("wlLabel").value = "";
+      document.getElementById("wlFreq").value = "";
+    }
+    async function deleteWatchlist(id) { await fetch(`/api/v1/alerts/watchlist/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+
+    function toggleGeofenceDraw() {
+      if (mapPickMode === "geofence") {
+        mapPickMode = null; gfDraftPts = []; layerDraw.clearLayers();
+        document.getElementById("gfDrawBtn").textContent = "Draw Polygon on Map";
+        document.getElementById("gfFinishBtn").style.display = "none";
+      } else {
+        mapPickMode = "geofence"; gfDraftPts = []; layerDraw.clearLayers();
+        document.getElementById("gfDrawBtn").textContent = "Cancel Draw";
+        document.getElementById("gfFinishBtn").style.display = "inline-block";
+      }
+      updateHudMapHint();
+    }
+
+    async function finishGeofenceDraw() {
+      if (gfDraftPts.length < 3) return;
+      const name = document.getElementById("gfName").value.trim() || "Restricted Zone";
+      await fetch("/api/v1/alerts/geofences", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, polygon: gfDraftPts }),
+      });
+      document.getElementById("gfName").value = "";
+      toggleGeofenceDraw();
+    }
+
+    async function addQuickGeofenceBox() {
+      const c = map.getCenter();
+      const d = 0.015; // ~1.6 km half-box -> ~3.2 km square
+      const poly = [[c.lat + d, c.lng - d], [c.lat + d, c.lng + d], [c.lat - d, c.lng + d], [c.lat - d, c.lng - d]];
+      const name = document.getElementById("gfName").value.trim() || "HQ Perimeter Zone";
+      await fetch("/api/v1/alerts/geofences", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, polygon: poly }),
+      });
+    }
+    async function deleteGeofence(id) { await fetch(`/api/v1/alerts/geofences/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+
+    async function saveAlertConfig() {
+      const payload = {
+        enabled: document.getElementById("alEnabled").checked,
+        sound_alert: document.getElementById("alSound").checked,
+        telegram_enabled: document.getElementById("alTgEnabled").checked,
+        telegram_bot_token: document.getElementById("alTgToken").value.trim() || null,
+        telegram_chat_id: document.getElementById("alTgChat").value.trim() || null,
+        webhook_enabled: document.getElementById("alWhEnabled").checked,
+        webhook_url: document.getElementById("alWhUrl").value.trim() || null,
+        cooldown_sec: parseFloat(document.getElementById("alCooldown").value) || 30.0,
+      };
+      await fetch("/api/v1/alerts/config", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
     }
 
-    // --- Scanner Actions ---
+    // --- Mission Recording & Replay ---
+    async function toggleRecording() {
+      const rec = appState?.missions?.recording;
+      if (rec) {
+        await fetch("/api/v1/missions/stop", { method: "POST" });
+      } else {
+        const name = document.getElementById("missionName").value.trim() || null;
+        await fetch("/api/v1/missions/start", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+        });
+      }
+    }
+    async function deleteMission(id) { await fetch(`/api/v1/missions/${encodeURIComponent(id)}`, { method: "DELETE" }); }
+
+    async function loadReplay(id) {
+      const resp = await fetch(`/api/v1/missions/${encodeURIComponent(id)}`);
+      if (!resp.ok) return;
+      replayMission = await resp.json();
+      replayIndex = 0;
+      replayPlaying = false;
+      const maxIdx = Math.max(0, (replayMission.frames || []).length - 1);
+      document.getElementById("replaySlider").max = maxIdx;
+      document.getElementById("replaySlider").value = 0;
+      document.getElementById("replayBar").style.display = "flex";
+      seekReplay(0);
+    }
+
+    function seekReplay(idx) {
+      if (!replayMission || !replayMission.frames.length) return;
+      replayIndex = Math.max(0, Math.min(replayMission.frames.length - 1, idx));
+      document.getElementById("replaySlider").value = replayIndex;
+      const fr = replayMission.frames[replayIndex];
+      const total = replayMission.duration_sec || 0;
+      document.getElementById("replayTime").textContent = `${fr.t_rel_sec.toFixed(1)}s / ${total.toFixed(1)}s`;
+      renderMapEntities(fr.stations || [], fr.tracks || [], appState?.atak_config?.lob_length_km);
+    }
+
+    function toggleReplayPlay() {
+      if (!replayMission) return;
+      replayPlaying = !replayPlaying;
+      document.getElementById("replayPlayBtn").textContent = replayPlaying ? "Pause" : "Play";
+      if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
+      if (replayPlaying) {
+        const speed = Number(document.getElementById("replaySpeed").value) || 1;
+        replayTimer = setInterval(() => {
+          if (!replayMission) return;
+          if (replayIndex >= replayMission.frames.length - 1) { toggleReplayPlay(); return; }
+          seekReplay(replayIndex + 1);
+        }, Math.max(120, 600 / speed));
+      }
+    }
+
+    function exitReplay() {
+      if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
+      replayMission = null; replayPlaying = false;
+      document.getElementById("replayBar").style.display = "none";
+      if (appState) renderState(appState);
+    }
+
+    // --- Offline MBTiles & Tile Cache ---
+    async function uploadMbtiles() {
+      const inp = document.getElementById("mbFileInput");
+      if (!inp.files || !inp.files.length) return;
+      const form = new FormData();
+      form.append("file", inp.files[0]);
+      document.getElementById("tileMsg").textContent = "Uploading MBTiles...";
+      const resp = await fetch("/api/v1/tiles/mbtiles", { method: "POST", body: form });
+      const data = await resp.json();
+      document.getElementById("tileMsg").textContent = resp.ok
+        ? `Loaded MBTiles: ${data.mbtiles_name || data.mbtiles_path}`
+        : `Error: ${data.detail}`;
+      if (resp.ok) tileLayer.redraw();
+    }
+
+    async function toggleOfflineMapMode() {
+      const cur = appState?.tiles?.allow_online_fetch ?? true;
+      const form = new FormData();
+      form.append("allow_online_fetch", (!cur).toString());
+      await fetch("/api/v1/tiles/mode", { method: "POST", body: form });
+    }
+
+    // --- Tune, Scanner, ATAK, Area, Simulator Actions ---
+    async function syncTune() {
+      await fetch("/api/v1/tune", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          freq_mhz: parseFloat(document.getElementById("freqInput").value),
+          ant_spacing_m: parseFloat(document.getElementById("spacingInput").value),
+        }),
+      });
+    }
     async function toggleScanner() {
-      const running = appState && appState.scanner && appState.scanner.running;
-      await fetch(running ? "/api/v1/scanner/stop" : "/api/v1/scanner/start", { method: "POST" });
+      const r = appState?.scanner?.running;
+      await fetch(r ? "/api/v1/scanner/stop" : "/api/v1/scanner/start", { method: "POST" });
     }
-
-    async function skipScanChannel() {
-      await fetch("/api/v1/scanner/next", { method: "POST" });
-    }
-
-    async function filterScanBand(mode) {
-      await fetch(`/api/v1/scanner/filter/${mode}`, { method: "POST" });
-    }
-
-    async function toggleScanChannel(channelId, enabled) {
-      await fetch(`/api/v1/scanner/channels/${encodeURIComponent(channelId)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
+    async function skipScanChannel() { await fetch("/api/v1/scanner/next", { method: "POST" }); }
+    async function filterScanBand(m) { await fetch(`/api/v1/scanner/filter/${m}`, { method: "POST" }); }
+    async function toggleScanChannel(id, enabled) {
+      await fetch(`/api/v1/scanner/channels/${encodeURIComponent(id)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }),
       });
     }
-
-    async function deleteScanChannel(channelId) {
-      await fetch(`/api/v1/scanner/channels/${encodeURIComponent(channelId)}`, { method: "DELETE" });
-    }
-
+    async function deleteScanChannel(id) { await fetch(`/api/v1/scanner/channels/${encodeURIComponent(id)}`, { method: "DELETE" }); }
     async function addScanChannel() {
       const label = document.getElementById("newChLabel").value.trim();
       const freq = parseFloat(document.getElementById("newChFreq").value);
-      const spacingRaw = document.getElementById("newChSpacing").value.trim();
+      const sp = document.getElementById("newChSpacing").value.trim();
       if (!freq || isNaN(freq)) return;
-      const payload = {
-        label: label || `${freq.toFixed(3)} MHz`,
-        freq_mhz: freq,
-        ant_spacing_m: spacingRaw ? parseFloat(spacingRaw) : null,
-        enabled: true,
-      };
       await fetch("/api/v1/scanner/channels", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: label || `${freq.toFixed(3)} MHz`, freq_mhz: freq, ant_spacing_m: sp ? parseFloat(sp) : null, enabled: true }),
       });
-      document.getElementById("newChLabel").value = "";
-      document.getElementById("newChFreq").value = "";
-      document.getElementById("newChSpacing").value = "";
+      document.getElementById("newChLabel").value = ""; document.getElementById("newChFreq").value = ""; document.getElementById("newChSpacing").value = "";
     }
-
     async function saveScannerConfig() {
-      const base = (appState && appState.scanner && appState.scanner.config) ? appState.scanner.config : {};
+      const base = appState?.scanner?.config || {};
       const lockRaw = document.getElementById("scanLockSpacing").value.trim();
-      const payload = {
-        ...base,
-        dwell_sec: parseFloat(document.getElementById("scanDwell").value) || 4.0,
-        settle_sec: parseFloat(document.getElementById("scanSettle").value) || 0.0,
-        hold_on_signal: document.getElementById("scanHoldEnabled").checked,
-        hold_sec: parseFloat(document.getElementById("scanHoldSec").value) || 6.0,
-        max_hold_sec: parseFloat(document.getElementById("scanMaxHoldSec").value) || 25.0,
-        lock_ant_spacing_m: lockRaw ? parseFloat(lockRaw) : null,
-      };
       await fetch("/api/v1/scanner/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...base,
+          dwell_sec: parseFloat(document.getElementById("scanDwell").value) || 4.0,
+          settle_sec: parseFloat(document.getElementById("scanSettle").value) || 0.0,
+          hold_on_signal: document.getElementById("scanHoldEnabled").checked,
+          hold_sec: parseFloat(document.getElementById("scanHoldSec").value) || 6.0,
+          max_hold_sec: parseFloat(document.getElementById("scanMaxHoldSec").value) || 25.0,
+          lock_ant_spacing_m: lockRaw ? parseFloat(lockRaw) : null,
+        }),
       });
     }
 
     async function toggleSimulator() {
-      const running = appState && appState.simulator && appState.simulator.running;
-      const url = running ? "/api/v1/simulator/stop" : "/api/v1/simulator/start";
-      await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const r = appState?.simulator?.running;
+      await fetch(r ? "/api/v1/simulator/stop" : "/api/v1/simulator/start", {
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           freq_mhz: parseFloat(document.getElementById("freqInput").value),
           multi_emitter_mode: document.getElementById("simMultiMode").checked,
         }),
       });
     }
-
     async function toggleMultiEmitter() {
-      const enabled = document.getElementById("simMultiMode").checked;
       await fetch("/api/v1/simulator/multi-emitter", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: document.getElementById("simMultiMode").checked }),
       });
     }
-
     async function applySimEmitter() {
       if (!appState) return;
-      const base = appState.simulator.emitter;
       const freq = parseFloat(document.getElementById("simFreq").value);
-      const mp = document.getElementById("simMultipath").value || null;
-      const payload = {
-        ...base,
-        freq_mhz: freq,
-        noise_sigma_deg: parseFloat(document.getElementById("simNoise").value),
-        moving: document.getElementById("simMoving").checked,
-        multipath_station_id: mp,
-      };
       document.getElementById("freqInput").value = freq.toFixed(3);
       await fetch("/api/v1/simulator/emitter", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...appState.simulator.emitter,
+          freq_mhz: freq,
+          noise_sigma_deg: parseFloat(document.getElementById("simNoise").value),
+          moving: document.getElementById("simMoving").checked,
+          multipath_station_id: document.getElementById("simMultipath").value || null,
+        }),
       });
     }
-
     async function quickBand(freqMhz) {
       document.getElementById("simFreq").value = freqMhz.toFixed(3);
       document.getElementById("freqInput").value = freqMhz.toFixed(3);
-      const spacing = Math.min(2.0, Math.max(0.15, (299.792 / freqMhz) * 0.38));
-      document.getElementById("spacingInput").value = spacing.toFixed(2);
+      document.getElementById("spacingInput").value = Math.min(2.0, Math.max(0.15, (299.792 / freqMhz) * 0.38)).toFixed(2);
       await syncTune();
     }
-
-    async function clearTracks() {
-      await fetch("/api/v1/tracks", { method: "DELETE" });
-    }
-
-    async function saveAtakConfig() {
-      const mcast = document.getElementById("atakMcastAddr").value.split(":");
-      const tak = document.getElementById("atakTakAddr").value.split(":");
-      const ucastList = document.getElementById("atakUcastTargets").value
-        .split(",").map(s => s.trim()).filter(Boolean);
-      const base = appState ? appState.atak_config : {};
-      const payload = {
-        ...base,
-        enabled: document.getElementById("atakEnabled").checked,
-        udp_multicast_enabled: document.getElementById("atakMcastEnabled").checked,
-        udp_multicast_group: (mcast[0] || "239.2.3.1").trim(),
-        udp_multicast_port: parseInt(mcast[1] || "6969", 10),
-        udp_unicast_enabled: document.getElementById("atakUcastEnabled").checked,
-        udp_unicast_targets: ucastList,
-        tak_server_enabled: document.getElementById("atakTakEnabled").checked,
-        tak_server_host: (tak[0] || "127.0.0.1").trim(),
-        tak_server_port: parseInt(tak[1] || "8089", 10),
-        tak_server_use_tls: document.getElementById("atakTakTls").checked,
-        target_cot_type: document.getElementById("atakTargetType").value,
-        publish_lobs: document.getElementById("atakPubLobs").checked,
-        publish_error_ellipse: document.getElementById("atakPubEllipse").checked,
-      };
-      await fetch("/api/v1/atak/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-    }
+    async function clearTracks() { await fetch("/api/v1/tracks", { method: "DELETE" }); }
 
     function syncAtakFormFromConfig(a) {
       if (!a) return;
@@ -1202,62 +1561,60 @@
       document.getElementById("atakPubEllipse").checked = a.publish_error_ellipse;
     }
 
+    async function saveAtakConfig() {
+      const mcast = document.getElementById("atakMcastAddr").value.split(":");
+      const tak = document.getElementById("atakTakAddr").value.split(":");
+      const ucast = document.getElementById("atakUcastTargets").value.split(",").map(s => s.trim()).filter(Boolean);
+      await fetch("/api/v1/atak/config", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(appState?.atak_config || {}),
+          enabled: document.getElementById("atakEnabled").checked,
+          udp_multicast_enabled: document.getElementById("atakMcastEnabled").checked,
+          udp_multicast_group: (mcast[0] || "239.2.3.1").trim(),
+          udp_multicast_port: parseInt(mcast[1] || "6969", 10),
+          udp_unicast_enabled: document.getElementById("atakUcastEnabled").checked,
+          udp_unicast_targets: ucast,
+          tak_server_enabled: document.getElementById("atakTakEnabled").checked,
+          tak_server_host: (tak[0] || "127.0.0.1").trim(),
+          tak_server_port: parseInt(tak[1] || "8089", 10),
+          tak_server_use_tls: document.getElementById("atakTakTls").checked,
+          target_cot_type: document.getElementById("atakTargetType").value,
+          publish_lobs: document.getElementById("atakPubLobs").checked,
+          publish_error_ellipse: document.getElementById("atakPubEllipse").checked,
+        }),
+      });
+    }
+
     async function uploadDataPackage() {
-      const fileInput = document.getElementById("dpFileInput");
-      const caInput = document.getElementById("dpCaInput");
+      const fi = document.getElementById("dpFileInput");
+      const ci = document.getElementById("dpCaInput");
       const pwd = document.getElementById("dpPassword").value.trim();
-      const statusEl = document.getElementById("dpStatus");
-
-      if (!fileInput.files || !fileInput.files.length) {
-        statusEl.style.color = "var(--amber)";
-        statusEl.textContent = "Please choose a .zip Data Package or .p12 certificate file first.";
-        return;
-      }
-
-      const mainFile = fileInput.files[0];
-      const lowerName = mainFile.name.toLowerCase();
+      const stEl = document.getElementById("dpStatus");
+      if (!fi.files || !fi.files.length) { stEl.style.color = "var(--amber)"; stEl.textContent = "Choose a .zip or .p12 file first."; return; }
+      const f = fi.files[0];
       const form = new FormData();
-      let endpoint = "/api/v1/atak/datapackage";
-
-      if (lowerName.endsWith(".zip")) {
-        form.append("file", mainFile);
-        if (pwd) form.append("password", pwd);
-        form.append("auto_enable", "true");
+      let url = "/api/v1/atak/datapackage";
+      if (f.name.toLowerCase().endsWith(".zip")) {
+        form.append("file", f); if (pwd) form.append("password", pwd); form.append("auto_enable", "true");
       } else {
-        endpoint = "/api/v1/atak/p12";
-        form.append("client_p12", mainFile);
-        if (caInput.files && caInput.files.length) {
-          form.append("ca_file", caInput.files[0]);
-        }
+        url = "/api/v1/atak/p12";
+        form.append("client_p12", f);
+        if (ci.files && ci.files.length) form.append("ca_file", ci.files[0]);
         if (pwd) form.append("password", pwd);
         const tak = document.getElementById("atakTakAddr").value.split(":");
-        if (tak[0] && tak[0].trim()) form.append("host", tak[0].trim());
+        if (tak[0]?.trim()) form.append("host", tak[0].trim());
         if (tak[1] && !isNaN(parseInt(tak[1], 10))) form.append("port", parseInt(tak[1], 10));
         form.append("use_tls", document.getElementById("atakTakTls").checked ? "true" : "false");
         form.append("auto_enable", "true");
       }
-
-      statusEl.style.color = "var(--cyan)";
-      statusEl.textContent = "Extracting certificates and updating TAK Server config...";
-
-      try {
-        const resp = await fetch(endpoint, { method: "POST", body: form });
-        const data = await resp.json();
-        if (!resp.ok) {
-          statusEl.style.color = "var(--red)";
-          statusEl.textContent = `Import error: ${data.detail || resp.statusText}`;
-          return;
-        }
-        if (data.config) syncAtakFormFromConfig(data.config);
-        const imp = data.imported || {};
-        const exp = imp.client_not_after ? imp.client_not_after.slice(0, 10) : "N/A";
-        const warn = (imp.warnings && imp.warnings.length) ? ` | Warn: ${imp.warnings.join("; ")}` : "";
-        statusEl.style.color = "var(--emerald)";
-        statusEl.textContent = `OK -> ${imp.host || "set host"}:${imp.port || 8089} | CN=${imp.client_subject_cn || "N/A"} | Exp=${exp} | CAs=${imp.ca_count}${warn}`;
-      } catch (err) {
-        statusEl.style.color = "var(--red)";
-        statusEl.textContent = `Upload failed: ${err}`;
-      }
+      const resp = await fetch(url, { method: "POST", body: form });
+      const data = await resp.json();
+      if (!resp.ok) { stEl.style.color = "var(--red)"; stEl.textContent = `Error: ${data.detail}`; return; }
+      if (data.config) syncAtakFormFromConfig(data.config);
+      const imp = data.imported || {};
+      stEl.style.color = "var(--emerald)";
+      stEl.textContent = `OK -> ${imp.host || "manual"}:${imp.port || 8089} | CN=${imp.client_subject_cn || "N/A"} | CAs=${imp.ca_count}`;
     }
 
     function grabMapCenter() {
@@ -1265,49 +1622,33 @@
       document.getElementById("areaLat").value = c.lat.toFixed(5);
       document.getElementById("areaLon").value = c.lng.toFixed(5);
       document.getElementById("areaZoom").value = map.getZoom();
-      document.getElementById("areaMsg").textContent = "Captured current map center — click Save Area & Recenter to persist.";
+      document.getElementById("areaMsg").textContent = "Captured current map center — click Save Area.";
     }
-
     async function saveAreaConfig() {
       const payload = {
-        name: document.getElementById("areaName").value.trim() || "Custom Operating Area",
+        name: document.getElementById("areaName").value.trim() || "Custom Area",
         center_lat: parseFloat(document.getElementById("areaLat").value),
         center_lon: parseFloat(document.getElementById("areaLon").value),
         zoom: parseInt(document.getElementById("areaZoom").value, 10) || 12,
         baseline_km: parseFloat(document.getElementById("areaBaseline").value) || 10.0,
       };
-      const resp = await fetch("/api/v1/area", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+      const r = await fetch("/api/v1/area", {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
-      if (resp.ok) {
-        map.flyTo([payload.center_lat, payload.center_lon], payload.zoom, { duration: 0.8 });
-        document.getElementById("areaMsg").textContent = `Saved "${payload.name}" (${payload.center_lat.toFixed(4)}, ${payload.center_lon.toFixed(4)})`;
+      if (r.ok) {
+        map.flyTo([payload.center_lat, payload.center_lon], payload.zoom, { duration: 0.7 });
+        document.getElementById("areaMsg").textContent = `Saved "${payload.name}"`;
       }
     }
+    async function sendAtakTest() { await fetch("/api/v1/atak/test", { method: "POST" }); }
 
-    async function sendAtakTest() {
-      await fetch("/api/v1/atak/test", { method: "POST" });
-    }
-
-    // Live WebSocket connection with auto-reconnect
     function connectWS() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       const ws = new WebSocket(`${proto}://${location.host}/ws/dashboard`);
-      ws.onopen = () => {
-        document.getElementById("wsDot").classList.remove("offline");
-      };
-      ws.onmessage = (ev) => {
-        renderState(JSON.parse(ev.data));
-      };
-      ws.onclose = () => {
-        document.getElementById("wsDot").classList.add("offline");
-        setTimeout(connectWS, 2500);
-      };
+      ws.onopen = () => document.getElementById("wsDot").classList.remove("offline");
+      ws.onmessage = (ev) => renderState(JSON.parse(ev.data));
+      ws.onclose = () => { document.getElementById("wsDot").classList.add("offline"); setTimeout(connectWS, 2500); };
     }
-
-    // Initial HTTP fetch + WS connect
     fetch("/api/v1/state").then(r => r.json()).then(renderState).catch(() => {});
     connectWS();
   </script>

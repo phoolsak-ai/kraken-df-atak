@@ -109,6 +109,13 @@ class BearingReport(BaseModel):
     time_source: Optional[str] = None  # "GPS+PPS", "GPS", "NTP", "LOCAL", "SIM"
     chrony_offset_ms: Optional[float] = None
 
+    # Optional Raspberry Pi / Edge Node system health & calibration telemetry
+    cal_offset_deg: Optional[float] = None
+    cpu_temp_c: Optional[float] = None
+    cpu_load_pct: Optional[float] = None
+    mem_used_pct: Optional[float] = None
+    uptime_sec: Optional[float] = None
+
 
 class StationStatus(BaseModel):
     """Live state of a registered KrakenSDR station on the central server."""
@@ -119,8 +126,10 @@ class StationStatus(BaseModel):
     online: bool = True
     lat: float
     lon: float
+    mgrs: str = ""
     alt_m: float = 0.0
     heading_deg: float = 0.0
+    cal_offset_deg: float = 0.0
     speed_mps: float = 0.0
     freq_mhz: float = 145.0
     ant_spacing_m: float = 0.30
@@ -138,6 +147,12 @@ class StationStatus(BaseModel):
     rtt_ms: Optional[float] = None
     time_sync_quality: TimeSyncQuality = TimeSyncQuality.UNKNOWN
     clock_compensated: bool = False
+
+    # Raspberry Pi / Edge Node hardware health
+    cpu_temp_c: Optional[float] = None
+    cpu_load_pct: Optional[float] = None
+    mem_used_pct: Optional[float] = None
+    uptime_sec: Optional[float] = None
 
 
 class ErrorEllipse(BaseModel):
@@ -193,7 +208,10 @@ class TargetTrack(BaseModel):
     state: TrackState = TrackState.TENTATIVE
     lat: float
     lon: float
+    mgrs: str = ""
     alt_m: float = 0.0
+    speed_mps: float = 0.0
+    course_deg: float = 0.0
     ellipse: ErrorEllipse
     gdop: float = 1.0
     rms_residual_deg: float = 0.0
@@ -205,6 +223,8 @@ class TargetTrack(BaseModel):
     last_seen: datetime = Field(default_factory=utc_now)
     bearings: list[StationBearingUsed] = Field(default_factory=list)
     history: list[tuple[float, float]] = Field(default_factory=list)
+    cot_type_override: Optional[str] = None
+    alert_tags: list[str] = Field(default_factory=list)
 
 
 class StationTuneCommand(BaseModel):
@@ -217,6 +237,14 @@ class StationTuneCommand(BaseModel):
     squelch_db: Optional[float] = None
     vfo_bw_khz: Optional[float] = Field(default=None, gt=1.0, le=2400.0)
     target_stations: Optional[list[str]] = None  # None means broadcast to all stations
+
+
+class StationCalibrateCommand(BaseModel):
+    """Command pushed from Central Server to update & persist antenna cal_offset_deg on an Edge Agent."""
+
+    command: str = "calibrate"
+    cal_offset_deg: float = Field(..., ge=-180.0, le=180.0)
+    persist: bool = True
 
 
 class AtakTransportConfig(BaseModel):
@@ -315,6 +343,11 @@ class FusionConfig(BaseModel):
     )
     clock_drift_warn_ms: float = Field(default=250.0, ge=10.0, le=10000.0)
     clock_drift_compensate_ms: float = Field(default=1000.0, ge=50.0, le=60000.0)
+    use_kalman_filter: bool = Field(
+        default=True,
+        description="Use 2D Constant-Velocity Kalman Filter for moving target tracking & velocity",
+    )
+    kalman_process_accel: float = Field(default=1.8, ge=0.1, le=25.0)
 
 
 class ScannerState(str, Enum):
@@ -398,15 +431,79 @@ class AreaConfig(BaseModel):
     )
 
 
+class WatchlistEntry(BaseModel):
+    """Monitored frequency rule triggering alerts and ATAK CoT type escalation."""
+
+    entry_id: str
+    label: str
+    freq_mhz: float = Field(..., gt=24.0, lt=1766.0)
+    tolerance_mhz: float = Field(default=0.05, ge=0.001, le=2.0)
+    cot_type: str = Field(default="a-h-G-E-S", description="CoT type override (e.g. a-h-G-E-S Hostile)")
+    priority: str = Field(default="high")
+    enabled: bool = True
+
+
+class GeofenceZone(BaseModel):
+    """Geographic polygon zone triggering alerts when an emitter is detected inside."""
+
+    zone_id: str
+    name: str
+    polygon: list[tuple[float, float]] = Field(
+        ...,
+        min_length=3,
+        description="Ordered [(lat, lon), ...] vertices of the geofence polygon",
+    )
+    cot_type: str = Field(default="a-h-G-E-S")
+    enabled: bool = True
+
+
+class AlertChannelConfig(BaseModel):
+    """Notification channel settings (Telegram Bot, Webhook, Dashboard Audio)."""
+
+    enabled: bool = True
+    telegram_enabled: bool = False
+    telegram_bot_token: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
+    webhook_enabled: bool = False
+    webhook_url: Optional[str] = None
+    cooldown_sec: float = Field(default=30.0, ge=1.0, le=3600.0)
+    sound_alert: bool = True
+
+
+class AlertEvent(BaseModel):
+    """Triggered Watchlist or Geofence alert record."""
+
+    alert_id: str
+    timestamp: datetime = Field(default_factory=utc_now)
+    rule_type: str  # "watchlist" or "geofence"
+    rule_id: str
+    rule_name: str
+    track_id: str
+    callsign: str
+    freq_mhz: float
+    lat: float
+    lon: float
+    mgrs: str = ""
+    cep_m: float = 0.0
+    cot_type_override: str = "a-h-G-E-S"
+    message: str
+
+
 class ServerAppConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8080
     db_path: str = "data/kraken_df.db"
     area_state_path: str = "data/area_config.json"
+    missions_dir: str = "data/missions"
+    offline_mbtiles_path: Optional[str] = None
+    tile_cache_dir: str = "data/tiles"
     area: AreaConfig = Field(default_factory=AreaConfig)
     fusion: FusionConfig = Field(default_factory=FusionConfig)
     atak: AtakTransportConfig = Field(default_factory=AtakTransportConfig)
     scanner: ScannerConfig = Field(default_factory=ScannerConfig)
+    alerts: AlertChannelConfig = Field(default_factory=AlertChannelConfig)
+    watchlist: list[WatchlistEntry] = Field(default_factory=list)
+    geofences: list[GeofenceZone] = Field(default_factory=list)
     presets: list[FrequencyProfile] = Field(default_factory=list)
     extra: dict[str, Any] = Field(default_factory=dict)
 

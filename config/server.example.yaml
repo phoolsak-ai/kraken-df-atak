@@ -3,8 +3,11 @@ host: "0.0.0.0"
 port: 8080
 db_path: "data/kraken_df.db"
 area_state_path: "data/area_config.json"
+missions_dir: "data/missions"
+tile_cache_dir: "data/tiles"
+offline_mbtiles_path: null         # Optional: e.g. "data/maps/thailand.mbtiles" for 100% offline map tiles
 
-# Default operating area (can also be edited & saved persistently from Web Dashboard -> Area tab)
+# Default operating area (can also be edited & saved persistently from Web Dashboard -> Setup tab)
 area:
   name: "กรุงเทพฯ / ปริมณฑล (Bangkok Metro)"
   center_lat: 13.7563
@@ -20,7 +23,9 @@ fusion:
   min_power_db: -95.0        # Minimum signal power threshold
   max_residual_deg: 18.0     # Outlier rejection threshold when >= 3 stations report
   max_range_km: 100.0        # Reject absurdly distant intersections
-  smoothing_alpha: 0.35      # Track EMA smoothing (0.1 = very smooth, 1.0 = raw)
+  smoothing_alpha: 0.35      # Track EMA smoothing fallback when Kalman filter is disabled
+  use_kalman_filter: true    # 2D Constant-Velocity Kalman filter (estimates target speed & heading)
+  kalman_process_accel: 1.2  # Process noise acceleration (m/s^2) — higher tracks sharp turns faster
   confirm_hits: 2            # Consecutive fixes before publishing target to ATAK
   track_stale_sec: 20.0
   track_drop_sec: 90.0
@@ -137,3 +142,33 @@ scanner:
       freq_mhz: 462.5625
       ant_spacing_m: 0.24
       enabled: true
+
+# Tactical Alerts: Watchlist Frequencies, Geofence Polygons, Telegram Bot & Webhook
+alerts:
+  enabled: true
+  cooldown_sec: 45.0
+  telegram_enabled: false
+  telegram_bot_token: null
+  telegram_chat_id: null
+  webhook_enabled: false
+  webhook_url: null
+
+watchlist:
+  # - entry_id: "wl-1"
+  #   label: "Target Net 168.275"
+  #   freq_mhz: 168.275
+  #   tolerance_mhz: 0.05
+  #   cot_type: "a-h-G-E-S"   # Auto-escalate to Hostile in ATAK
+  #   priority: "high"
+  #   enabled: true
+
+geofences:
+  # - zone_id: "gf-1"
+  #   name: "Restricted Perimeter Alpha"
+  #   polygon:
+  #     - [13.770, 100.490]
+  #     - [13.770, 100.520]
+  #     - [13.745, 100.520]
+  #     - [13.745, 100.490]
+  #   cot_type: "a-h-G-E-S"
+  #   enabled: true

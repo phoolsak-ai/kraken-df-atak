@@ -133,6 +133,20 @@ KrakenSDR ใช้สายอากาศแบบวงกลม 5 ต้น 
 
 ---
 
+## ฟีเจอร์ภาคสนาม v0.2.0 (Tactical Field Suite)
+
+1. **2D Kalman Filter (ประมาณความเร็ว & ทิศทางเป้าหมายเคลื่อนที่):** ฟิวชันตำแหน่งพร้อมความเร็ว (`speed_mps`, `course_deg`) แสดงลูกศรทิศทางบนแผนที่ และส่ง `<track course="..." speed="..."/>` เข้า ATAK อัตโนมัติ
+2. **1-Click Field Calibration Wizard (แท็บ `Setup`):** ตั้งเครื่องส่งอ้างอิงที่รู้พิกัด (หรือคลิกจุดบนแผนที่) → กด *Preview* ดูมุมเพี้ยนของทั้ง 3 สถานี → กด *Apply & Save* เพื่อส่งค่า `cal_offset_deg` ผ่าน WebSocket และบันทึกลง `station.yaml` ของ Raspberry Pi อัตโนมัติ
+3. **2D Likelihood Heatmap Overlay:** กดปุ่ม **Heatmap** บนแถบเครื่องมือเพื่อดูพื้นที่ความน่าจะเป็นของแหล่งกำเนิดคลื่นแบบ 2 มิติ (ช่วยวิเคราะห์สัญญาณสะท้อน Multipath ในเมืองได้ชัดเจน)
+4. **Watchlist + Geofence + Alerts (แท็บ `Alerts`):** ตั้งความถี่เฝ้าระวังและวาดกรอบเขตหวงห้าม (Polygon) บนแผนที่ เมื่อพบเป้าหมายระบบจะยกระดับหมุด ATAK เป็น **Hostile (`a-h-G-E-S`)** อัตโนมัติ พร้อมเสียงเตือนบนหน้าจอ และส่งแจ้งเตือนเข้า **Telegram Bot / Webhook** (มีระบบ Cooldown กันแจ้งเตือนซ้ำ)
+5. **Mission Recorder, Replay & KML/KMZ Export (แท็บ `Mission`):** กด **REC** บันทึกภารกิจทั้งหมดลงดิสก์ ย้อนดูบนแผนที่ด้วย Timeline Scrubber (`1x / 2x / 5x`) และกด **KMZ / KML** ส่งออกไปเปิดใน Google Earth หรือ ATAK ได้ทันที
+6. **พิกัด MGRS + สถานะเครื่อง Raspberry Pi + แผนที่ออฟไลน์ (MBTiles):**
+   - แปลงพิกัด **MGRS (Military Grid Reference System)** อัตโนมัติบนทุกสถานี/เป้าหมาย พร้อมปุ่ม Copy 1 คลิก และส่งแนบใน Remarks ของ ATAK
+   - ตรวจวัด **อุณหภูมิ CPU (°C), โหลด CPU (%), RAM (%) และ Uptime** ของ Raspberry Pi ทั้ง 3 เครื่องแบบเรียลไทม์ (แจ้งเตือนสีแดงหาก CPU > 75°C)
+   - รองรับแผนที่ออฟไลน์ 100% ผ่าน `/tiles/{z}/{x}/{y}.png`: อัปโหลดไฟล์ **`.mbtiles`** ในแท็บ `Setup` หรือแคชอัตโนมัติลง `data/tiles/` พร้อมกริดพิกัดสีเข้ม (Tactical Offline Grid) เมื่อไม่มีอินเทอร์เน็ต
+
+---
+
 ## รันชุดทดสอบ (Tests)
 
 ```bash

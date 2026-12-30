@@ -177,16 +177,17 @@ def build_target_cot(
     config: AtakTransportConfig,
     now: datetime | None = None,
 ) -> str:
-    """Build CoT XML for a triangulated RF emitter target."""
+    """Build CoT XML for a triangulated RF emitter target (with Kalman velocity vector & MGRS)."""
     ts = now or datetime.now(timezone.utc)
     stale = ts + timedelta(seconds=config.target_stale_sec)
+    cot_type = track.cot_type_override or config.target_cot_type
 
     event = ET.Element(
         "event",
         {
             "version": "2.0",
             "uid": f"KRAKEN-DF-TARGET-{track.track_id}",
-            "type": config.target_cot_type,
+            "type": cot_type,
             "how": "m-g",
             "time": format_cot_time(ts),
             "start": format_cot_time(ts),
@@ -206,6 +207,15 @@ def build_target_cot(
     )
     detail = ET.SubElement(event, "detail")
     ET.SubElement(detail, "contact", {"callsign": track.callsign})
+    if track.speed_mps >= 0.8:
+        ET.SubElement(
+            detail,
+            "track",
+            {
+                "course": f"{track.course_deg:.1f}",
+                "speed": f"{track.speed_mps:.2f}",
+            },
+        )
     ET.SubElement(
         detail,
         "precisionlocation",
@@ -215,9 +225,19 @@ def build_target_cot(
         f"{b.callsign}({b.true_bearing_deg:.0f}deg{'*REJ' if b.rejected else ''})"
         for b in track.bearings
     )
+    vel_line = (
+        f"Velocity: {track.speed_mps * 3.6:.1f} km/h @ {track.course_deg:.0f} deg\n"
+        if track.speed_mps >= 0.8
+        else ""
+    )
+    mgrs_line = f"MGRS: {track.mgrs}\n" if track.mgrs else ""
+    alert_line = f"ALERTS: {', '.join(track.alert_tags)}\n" if track.alert_tags else ""
     remarks = ET.SubElement(detail, "remarks")
     remarks.text = (
         f"RF Emitter [{track.band.value}] {track.freq_mhz:.4f} MHz\n"
+        f"{alert_line}"
+        f"{mgrs_line}"
+        f"{vel_line}"
         f"State: {track.state.value.upper()} | Hits: {track.hit_count} | Stations: {track.num_stations}\n"
         f"95% CEP: {track.ellipse.cep_m:.0f} m | Ellipse: {track.ellipse.semi_major_m:.0f}x{track.ellipse.semi_minor_m:.0f} m @ {track.ellipse.angle_deg:.0f} deg\n"
         f"GDOP: {track.gdop:.2f} | RMS Residual: {track.rms_residual_deg:.1f} deg | Max Power: {track.max_power_db:.1f} dB\n"

@@ -10,6 +10,10 @@ build/
 data/*.db
 data/*.db-journal
 data/area_config.json
+data/missions/
+data/tiles/
+data/maps/
+*.mbtiles
 *.log
 .DS_Store
 station.yaml

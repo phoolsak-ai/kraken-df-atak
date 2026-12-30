@@ -325,6 +325,11 @@ class RFSimulator:
                 gps_fix=True,
                 time_source="GPS+PPS" if st.mode == StationMode.FIXED else "GPS",
                 chrony_offset_ms=round(random.gauss(0.0, 2.5), 2),
+                cal_offset_deg=0.0,
+                cpu_temp_c=round(51.0 + random.uniform(-2.0, 4.5), 1),
+                cpu_load_pct=round(36.0 + random.uniform(-6.0, 12.0), 1),
+                mem_used_pct=round(44.0 + random.uniform(-3.0, 5.0), 1),
+                uptime_sec=3600.0,
             )
             reports.append(rep)
             await self._on_bearing(rep)

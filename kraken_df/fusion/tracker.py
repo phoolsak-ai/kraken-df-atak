@@ -7,6 +7,8 @@ from typing import Optional
 
 from kraken_df.edge.timesync import classify_time_sync
 from kraken_df.fusion.geo import haversine_m
+from kraken_df.fusion.kalman import TargetKalmanFilter
+from kraken_df.fusion.mgrs import wgs84_to_mgrs
 from kraken_df.fusion.triangulator import triangulate_bearings
 from kraken_df.models import (
     BearingReport,
@@ -38,6 +40,7 @@ class FusionTracker:
         # Latest bearing report per station
         self._recent_bearings: dict[str, BearingReport] = {}
         self.tracks: dict[str, TargetTrack] = {}
+        self._kalman_filters: dict[str, TargetKalmanFilter] = {}
         self._track_seq: int = 0
 
     def update_config(self, config: FusionConfig) -> None:
@@ -146,8 +149,14 @@ class FusionTracker:
             online=True,
             lat=report.lat,
             lon=report.lon,
+            mgrs=wgs84_to_mgrs(report.lat, report.lon),
             alt_m=report.alt_m,
             heading_deg=report.heading_deg,
+            cal_offset_deg=(
+                report.cal_offset_deg
+                if report.cal_offset_deg is not None
+                else (prev.cal_offset_deg if prev else 0.0)
+            ),
             speed_mps=report.speed_mps,
             freq_mhz=report.freq_mhz,
             ant_spacing_m=report.ant_spacing_m or (prev.ant_spacing_m if prev else 0.30),
@@ -163,6 +172,10 @@ class FusionTracker:
             rtt_ms=self._station_rtt_ms.get(report.station_id, prev.rtt_ms if prev else None),
             time_sync_quality=quality,
             clock_compensated=compensated,
+            cpu_temp_c=report.cpu_temp_c if report.cpu_temp_c is not None else (prev.cpu_temp_c if prev else None),
+            cpu_load_pct=report.cpu_load_pct if report.cpu_load_pct is not None else (prev.cpu_load_pct if prev else None),
+            mem_used_pct=report.mem_used_pct if report.mem_used_pct is not None else (prev.mem_used_pct if prev else None),
+            uptime_sec=report.uptime_sec if report.uptime_sec is not None else (prev.uptime_sec if prev else None),
         )
 
         # Save latest bearing per station
@@ -209,6 +222,14 @@ class FusionTracker:
                 if self.config.confirm_hits <= 1
                 else TrackState.TENTATIVE
             )
+            if self.config.use_kalman_filter:
+                self._kalman_filters[track_id] = TargetKalmanFilter(
+                    init_lat=fix.lat,
+                    init_lon=fix.lon,
+                    init_ellipse=fix.ellipse,
+                    timestamp=fix.timestamp,
+                    process_accel_mps2=self.config.kalman_process_accel,
+                )
             track = TargetTrack(
                 track_id=track_id,
                 callsign=callsign,
@@ -217,7 +238,10 @@ class FusionTracker:
                 state=state,
                 lat=fix.lat,
                 lon=fix.lon,
+                mgrs=wgs84_to_mgrs(fix.lat, fix.lon),
                 alt_m=fix.alt_m,
+                speed_mps=0.0,
+                course_deg=0.0,
                 ellipse=fix.ellipse,
                 gdop=fix.gdop,
                 rms_residual_deg=fix.rms_residual_deg,
@@ -233,10 +257,28 @@ class FusionTracker:
             self.tracks[track_id] = track
             return track
 
-        # Exponential smoothing weighted slightly by fix quality (inverse CEP)
-        alpha = self.config.smoothing_alpha
-        new_lat = round((1.0 - alpha) * best_track.lat + alpha * fix.lat, 6)
-        new_lon = round((1.0 - alpha) * best_track.lon + alpha * fix.lon, 6)
+        # Update position & velocity via 2D Constant-Velocity Kalman Filter (or EMA fallback)
+        speed_mps = best_track.speed_mps
+        course_deg = best_track.course_deg
+        if self.config.use_kalman_filter:
+            kf = self._kalman_filters.get(best_track.track_id)
+            if kf is None:
+                kf = TargetKalmanFilter(
+                    init_lat=best_track.lat,
+                    init_lon=best_track.lon,
+                    init_ellipse=best_track.ellipse,
+                    timestamp=best_track.last_seen,
+                    process_accel_mps2=self.config.kalman_process_accel,
+                )
+                self._kalman_filters[best_track.track_id] = kf
+            new_lat, new_lon, speed_mps, course_deg = kf.update(
+                fix.lat, fix.lon, fix.ellipse, fix.timestamp
+            )
+        else:
+            alpha = self.config.smoothing_alpha
+            new_lat = round((1.0 - alpha) * best_track.lat + alpha * fix.lat, 6)
+            new_lon = round((1.0 - alpha) * best_track.lon + alpha * fix.lon, 6)
+
         hit_count = best_track.hit_count + 1
         state = (
             TrackState.CONFIRMED
@@ -247,8 +289,8 @@ class FusionTracker:
         history = list(best_track.history)
         if not history or haversine_m(history[-1][0], history[-1][1], new_lat, new_lon) >= 15.0:
             history.append((new_lat, new_lon))
-            if len(history) > 100:
-                history = history[-100:]
+            if len(history) > 120:
+                history = history[-120:]
 
         updated = best_track.model_copy(
             update={
@@ -257,6 +299,9 @@ class FusionTracker:
                 "state": state,
                 "lat": new_lat,
                 "lon": new_lon,
+                "mgrs": wgs84_to_mgrs(new_lat, new_lon),
+                "speed_mps": speed_mps,
+                "course_deg": course_deg,
                 "ellipse": fix.ellipse,
                 "gdop": fix.gdop,
                 "rms_residual_deg": fix.rms_residual_deg,
@@ -287,12 +332,26 @@ class FusionTracker:
             age = (ref_now - _ensure_utc(track.last_seen)).total_seconds()
             if age >= self.config.track_drop_sec:
                 del self.tracks[tid]
+                self._kalman_filters.pop(tid, None)
             elif age >= self.config.track_stale_sec:
                 self.tracks[tid] = track.model_copy(update={"state": TrackState.STALE})
 
     def clear_tracks(self) -> None:
         self.tracks.clear()
+        self._kalman_filters.clear()
         self._recent_bearings.clear()
+
+    def get_active_bearings(self, freq_mhz: Optional[float] = None) -> list[BearingReport]:
+        """Return recent station bearings (optionally filtered near freq_mhz) for Heatmap / Calibration."""
+        now = datetime.now(timezone.utc)
+        out: list[BearingReport] = []
+        for rep in self._recent_bearings.values():
+            if abs((now - _ensure_utc(rep.timestamp)).total_seconds()) > max(self.config.window_sec * 3.0, 15.0):
+                continue
+            if freq_mhz is not None and abs(rep.freq_mhz - freq_mhz) > self.config.freq_tolerance_mhz:
+                continue
+            out.append(rep)
+        return out
 
     def get_active_tracks(self, confirmed_only: bool = False) -> list[TargetTrack]:
         if confirmed_only:
