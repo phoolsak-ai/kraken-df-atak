@@ -26,6 +26,10 @@ fusion:
   smoothing_alpha: 0.35      # Track EMA smoothing fallback when Kalman filter is disabled
   use_kalman_filter: true    # 2D Constant-Velocity Kalman filter (estimates target speed & heading)
   kalman_process_accel: 1.2  # Process noise acceleration (m/s^2) — higher tracks sharp turns faster
+  single_station_mode: false # Set true if operating with ONLY 1 KrakenSDR (car/walk-around triangulation)
+  single_station_min_spacing_m: 80.0  # Minimum distance (m) between captured vantage points
+  single_station_window_sec: 180.0    # Max age (s) of captured vantage points in 1-Kraken mode
+  single_station_max_points: 10       # Max spatial vantage snapshots retained per station/frequency
   confirm_hits: 2            # Consecutive fixes before publishing target to ATAK
   track_stale_sec: 20.0
   track_drop_sec: 90.0

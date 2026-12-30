@@ -349,6 +349,46 @@ class FusionConfig(BaseModel):
     )
     kalman_process_accel: float = Field(default=1.8, ge=0.1, le=25.0)
 
+    # 1-Kraken Mobile / Multi-Point Synthetic Baseline Mode
+    single_station_mode: bool = Field(
+        default=False,
+        description="Enable triangulation from 1 mobile/relocated KrakenSDR using spatially separated bearing snapshots",
+    )
+    single_station_min_spacing_m: float = Field(
+        default=80.0,
+        ge=20.0,
+        le=5000.0,
+        description="Minimum ground distance (m) between captured vantage points",
+    )
+    single_station_window_sec: float = Field(
+        default=180.0,
+        ge=15.0,
+        le=1800.0,
+        description="Maximum age (s) of captured vantage points in 1-Kraken mode",
+    )
+    single_station_max_points: int = Field(
+        default=10,
+        ge=2,
+        le=30,
+        description="Maximum spatial vantage snapshots retained per station/frequency",
+    )
+
+
+class VantageSnapshot(BaseModel):
+    """Spatially separated bearing snapshot captured in 1-Kraken Mobile / Multi-Point mode."""
+
+    snapshot_id: str
+    station_id: str
+    callsign: str
+    timestamp: datetime
+    lat: float
+    lon: float
+    freq_mhz: float
+    true_bearing_deg: float
+    confidence: float
+    power_db: float
+    manual_pin: bool = False
+
 
 class ScannerState(str, Enum):
     STOPPED = "stopped"

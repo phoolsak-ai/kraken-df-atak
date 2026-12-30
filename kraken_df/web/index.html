@@ -407,6 +407,32 @@
           </div>
           <div id="stationsList"><div class="empty">No stations connected. Start Sim or connect Edge Agents.</div></div>
         </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">1-Kraken Mobile / Multi-Point DF</span>
+            <span id="soloBadge" class="badge stale">OFF</span>
+          </div>
+          <div style="font-size:10.5px;color:var(--muted);margin-bottom:6px;line-height:1.35;">
+            Triangulate with <b>1 KrakenSDR</b> by driving or relocating &ge;80m between bearings.
+          </div>
+          <div class="form-row">
+            <label><input type="checkbox" id="soloModeChk" onchange="saveSingleStationMode()" /> Enable 1-Kraken Mode</label>
+            <span style="font-family:var(--mono);font-size:10.5px;color:var(--cyan);">PTS: <b id="soloPtsCnt">0</b></span>
+          </div>
+          <div class="form-row">
+            <label>Spacing (m) / Window (s)</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="soloSpacing" value="80" min="20" step="10" style="width:65px" onchange="saveSingleStationMode()" />
+              <input type="number" id="soloWindow" value="180" min="15" step="15" style="width:65px" onchange="saveSingleStationMode()" />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="primary" onclick="pinVantagePoint()" title="Manually lock current bearing as a vantage point">Pin Point</button>
+            <button onclick="clearVantagePoints()">Clear Pts</button>
+            <button id="soloSimBtn" class="warn" onclick="startSoloDriveSim()">Test 1-Kraken Sim</button>
+          </div>
+        </div>
       </div>
 
       <!-- Tab 2: Scanner -->
@@ -738,12 +764,14 @@
     const layerTargets = L.layerGroup().addTo(map);
     const layerSimTruth = L.layerGroup().addTo(map);
     const layerDraw = L.layerGroup().addTo(map);
+    const layerVantage = L.layerGroup().addTo(map);
 
     let appState = null;
     let atakFormInitialized = false;
     let scannerFormInitialized = false;
     let areaFormInitialized = false;
     let alertFormInitialized = false;
+    let soloFormInitialized = false;
     let presetsLoaded = false;
 
     let heatmapEnabled = false;
@@ -1148,6 +1176,7 @@
       // Render live map entities (unless in Replay mode)
       if (!replayMission) {
         renderMapEntities(state.stations, state.tracks, state.atak_config?.lob_length_km);
+        renderVantageSnapshots(state.vantage_snapshots || [], state.atak_config?.lob_length_km);
         layerSimTruth.clearLayers();
         if (simRunning && state.simulator) {
           const truthList = state.simulator.multi_emitter_mode
@@ -1159,6 +1188,21 @@
           });
         }
         if (heatmapEnabled) refreshHeatmap();
+      }
+
+      // 1-Kraken Mobile / Multi-Point DF UI sync
+      if (state.fusion_config) {
+        const soloOn = !!state.fusion_config.single_station_mode;
+        const snaps = state.vantage_snapshots || [];
+        document.getElementById("soloModeChk").checked = soloOn;
+        document.getElementById("soloBadge").textContent = soloOn ? "ACTIVE" : "OFF";
+        document.getElementById("soloBadge").className = "badge " + (soloOn ? "vhf" : "stale");
+        document.getElementById("soloPtsCnt").textContent = snaps.length;
+        if (!soloFormInitialized) {
+          document.getElementById("soloSpacing").value = state.fusion_config.single_station_min_spacing_m || 80;
+          document.getElementById("soloWindow").value = state.fusion_config.single_station_window_sec || 180;
+          soloFormInitialized = true;
+        }
       }
 
       // Station Cards (MGRS + Time-Sync + Pi Hardware Health)
@@ -1514,6 +1558,7 @@
         body: JSON.stringify({
           freq_mhz: parseFloat(document.getElementById("freqInput").value),
           multi_emitter_mode: document.getElementById("simMultiMode").checked,
+          single_station_drive: false,
         }),
       });
     }
@@ -1640,6 +1685,52 @@
         document.getElementById("areaMsg").textContent = `Saved "${payload.name}"`;
       }
     }
+    function renderVantageSnapshots(snaps, lobLengthKm) {
+      layerVantage.clearLayers();
+      if (!snaps || !snaps.length) return;
+      const trail = [];
+      snaps.forEach(s => {
+        trail.push([s.lat, s.lon]);
+        L.circleMarker([s.lat, s.lon], {
+          radius: 4.5, color: "#0b1117", weight: 1.5,
+          fillColor: s.manual_pin ? "#fde047" : "#38bdf8", fillOpacity: 0.9,
+        }).bindTooltip(`${s.callsign} (${s.true_bearing_deg.toFixed(1)}&deg;, conf ${s.confidence.toFixed(1)})`).addTo(layerVantage);
+        const endPt = destPoint(s.lat, s.lon, s.true_bearing_deg, (lobLengthKm || 18) * 1000);
+        L.polyline([[s.lat, s.lon], endPt], {
+          color: s.manual_pin ? "#fde047" : "#38bdf8",
+          weight: 1.4, opacity: 0.42, dashArray: "4,6",
+        }).addTo(layerVantage);
+      });
+      if (trail.length > 1) {
+        L.polyline(trail, { color: "#38bdf8", weight: 1.5, opacity: 0.55, dashArray: "2,4" }).addTo(layerVantage);
+      }
+    }
+
+    async function saveSingleStationMode() {
+      await fetch("/api/v1/single-station", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: document.getElementById("soloModeChk").checked,
+          min_spacing_m: parseFloat(document.getElementById("soloSpacing").value) || 80,
+          window_sec: parseFloat(document.getElementById("soloWindow").value) || 180,
+        }),
+      });
+    }
+    async function pinVantagePoint() {
+      await fetch("/api/v1/single-station/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    }
+    async function clearVantagePoints() {
+      await fetch("/api/v1/single-station/clear", { method: "POST" });
+    }
+    async function startSoloDriveSim() {
+      document.getElementById("soloModeChk").checked = true;
+      await saveSingleStationMode();
+      await fetch("/api/v1/simulator/start", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ single_station_drive: true }),
+      });
+    }
+
     async function sendAtakTest() { await fetch("/api/v1/atak/test", { method: "POST" }); }
 
     function connectWS() {

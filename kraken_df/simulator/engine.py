@@ -69,7 +69,21 @@ class RFSimulator:
             noise_sigma_deg=2.0,
         )
         self.multi_emitter_mode: bool = False
+        self.single_station_drive: bool = False
         self.emitters: list[SimEmitter] = []
+        self.mobile_solo_station = SimStation(
+            station_id="kraken-solo",
+            callsign="DF-SOLO-MOB",
+            mode=StationMode.MOBILE,
+            lat=13.7400,
+            lon=100.5018,
+            heading_deg=90.0,
+            speed_mps=28.0,
+            orbit_center_lat=13.7563,
+            orbit_center_lon=100.5018,
+            orbit_radius_m=1800.0,
+            orbit_angle_deg=180.0,
+        )
 
         if area is not None:
             self.recenter_area(area)
@@ -176,6 +190,22 @@ class RFSimulator:
             ),
         ]
 
+        solo_radius = max(500.0, min(1800.0, radius_m * 0.45))
+        solo_lat, solo_lon = destination_point(area.center_lat, area.center_lon, 180.0, solo_radius)
+        self.mobile_solo_station = SimStation(
+            station_id="kraken-solo",
+            callsign="DF-SOLO-MOB",
+            mode=StationMode.MOBILE,
+            lat=round(solo_lat, 6),
+            lon=round(solo_lon, 6),
+            heading_deg=90.0,
+            speed_mps=28.0,
+            orbit_center_lat=round(area.center_lat, 6),
+            orbit_center_lon=round(area.center_lon, 6),
+            orbit_radius_m=solo_radius,
+            orbit_angle_deg=180.0,
+        )
+
         em_lat, em_lon = destination_point(area.center_lat, area.center_lon, 45.0, radius_m * 0.25)
         self.emitter.lat = round(em_lat, 6)
         self.emitter.lon = round(em_lon, 6)
@@ -219,6 +249,9 @@ class RFSimulator:
         if emitters is not None:
             self.emitters = emitters
 
+    def set_single_station_drive(self, enabled: bool) -> None:
+        self.single_station_drive = enabled
+
     def update_emitter(self, emitter: SimEmitter) -> None:
         self.emitter = emitter
         self.tuned_freq_mhz = emitter.freq_mhz
@@ -247,9 +280,12 @@ class RFSimulator:
                 return em
         return None
 
+    def _active_stations(self) -> list[SimStation]:
+        return [self.mobile_solo_station] if self.single_station_drive else self.stations
+
     def _step_kinematics(self, dt: float) -> None:
         # Move mobile station(s) along a smooth patrol loop
-        for st in self.stations:
+        for st in self._active_stations():
             if st.mode == StationMode.MOBILE and st.orbit_radius_m > 0 and st.orbit_center_lat is not None:
                 angular_speed_deg = math.degrees(st.speed_mps / st.orbit_radius_m)
                 st.orbit_angle_deg = (st.orbit_angle_deg + angular_speed_deg * dt) % 360.0
@@ -277,7 +313,7 @@ class RFSimulator:
                 em.course_deg = (em.course_deg + 4.0 * dt) % 360.0
 
     async def step_once(self) -> list[BearingReport]:
-        """Generate one synchronized batch of 3 station bearings and emit them."""
+        """Generate one synchronized batch of station bearings (3-station or 1-Kraken solo drive)."""
         self._step_kinematics(self.tick_sec)
         active = self._active_emitter()
         if active is None:
@@ -287,7 +323,7 @@ class RFSimulator:
         now = datetime.now(timezone.utc)
         reports: list[BearingReport] = []
 
-        for st in self.stations:
+        for st in self._active_stations():
             true_az = initial_bearing_deg(st.lat, st.lon, active.lat, active.lon)
             dist_m = max(haversine_m(st.lat, st.lon, active.lat, active.lon), 50.0)
 
@@ -352,7 +388,8 @@ class RFSimulator:
             "tuned_freq_mhz": self.tuned_freq_mhz,
             "ant_spacing_m": self.ant_spacing_m,
             "multi_emitter_mode": self.multi_emitter_mode,
+            "single_station_drive": self.single_station_drive,
             "emitter": self.emitter.model_dump(),
             "emitters": [e.model_dump() for e in self.emitters],
-            "stations": [s.model_dump() for s in self.stations],
+            "stations": [s.model_dump() for s in self._active_stations()],
         }

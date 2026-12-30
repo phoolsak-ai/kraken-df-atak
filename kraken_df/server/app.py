@@ -73,11 +73,23 @@ class ChannelPatchRequest(BaseModel):
 class SimStartRequest(BaseModel):
     freq_mhz: Optional[float] = None
     multi_emitter_mode: Optional[bool] = None
+    single_station_drive: Optional[bool] = None
 
 
 class SimMultiEmitterRequest(BaseModel):
     enabled: bool
     emitters: Optional[list[SimEmitter]] = None
+
+
+class SingleStationConfigRequest(BaseModel):
+    enabled: bool
+    min_spacing_m: Optional[float] = None
+    window_sec: Optional[float] = None
+    max_points: Optional[int] = None
+
+
+class SingleStationPinRequest(BaseModel):
+    station_id: Optional[str] = None
 
 
 class CalibrateRequest(BaseModel):
@@ -389,6 +401,9 @@ class HubState:
             "area_presets": [a.model_dump(mode="json") for a in THAILAND_AREA_PRESETS],
             "stations": [s.model_dump(mode="json") for s in self.tracker.stations.values()],
             "tracks": [t.model_dump(mode="json") for t in self.tracker.tracks.values()],
+            "vantage_snapshots": [
+                v.model_dump(mode="json") for v in self.tracker.get_vantage_snapshots()
+            ],
             "presets": [p.model_dump(mode="json") for p in self.config.presets],
             "fusion_config": self.tracker.config.model_dump(mode="json"),
             "atak_config": self.atak.config.model_dump(mode="json"),
@@ -682,9 +697,16 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
         await hub.broadcast_dashboard_state()
         return hub.scanner.state_dict()
 
-    # --- Built-in 3-Station Simulator Endpoints ---
+    # --- Built-in 3-Station & 1-Kraken Drive Simulator Endpoints ---
     @application.post("/api/v1/simulator/start")
     async def start_simulator(req: Optional[SimStartRequest] = None) -> dict[str, Any]:
+        if req and req.single_station_drive is not None:
+            if hub.simulator.single_station_drive != req.single_station_drive:
+                hub.tracker.clear_tracks()
+                hub.tracker.stations.clear()
+            hub.simulator.set_single_station_drive(req.single_station_drive)
+            if req.single_station_drive:
+                hub.tracker.config.single_station_mode = True
         if req and req.multi_emitter_mode is not None:
             hub.simulator.set_multi_emitter_mode(req.multi_emitter_mode)
         if req and req.freq_mhz:
@@ -720,6 +742,50 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
     async def step_simulator() -> dict[str, Any]:
         reports = await hub.simulator.step_once()
         return {"generated": len(reports), "tracks": [t.model_dump(mode="json") for t in hub.tracker.tracks.values()]}
+
+    # --- 1-Kraken Mobile / Multi-Point Synthetic Baseline Mode ---
+    @application.get("/api/v1/single-station")
+    async def get_single_station_state() -> dict[str, Any]:
+        cfg = hub.tracker.config
+        return {
+            "enabled": cfg.single_station_mode,
+            "min_spacing_m": cfg.single_station_min_spacing_m,
+            "window_sec": cfg.single_station_window_sec,
+            "max_points": cfg.single_station_max_points,
+            "snapshots": [v.model_dump(mode="json") for v in hub.tracker.get_vantage_snapshots()],
+        }
+
+    @application.put("/api/v1/single-station")
+    async def update_single_station_config(req: SingleStationConfigRequest) -> dict[str, Any]:
+        cfg = hub.tracker.config
+        cfg.single_station_mode = req.enabled
+        if req.min_spacing_m is not None:
+            cfg.single_station_min_spacing_m = max(20.0, min(5000.0, float(req.min_spacing_m)))
+        if req.window_sec is not None:
+            cfg.single_station_window_sec = max(15.0, min(1800.0, float(req.window_sec)))
+        if req.max_points is not None:
+            cfg.single_station_max_points = max(2, min(30, int(req.max_points)))
+        await hub.broadcast_dashboard_state()
+        return {
+            "enabled": cfg.single_station_mode,
+            "min_spacing_m": cfg.single_station_min_spacing_m,
+            "window_sec": cfg.single_station_window_sec,
+            "max_points": cfg.single_station_max_points,
+            "snapshots": [v.model_dump(mode="json") for v in hub.tracker.get_vantage_snapshots()],
+        }
+
+    @application.post("/api/v1/single-station/pin")
+    async def pin_single_station_vantage(req: Optional[SingleStationPinRequest] = None) -> dict[str, Any]:
+        hub.tracker.config.single_station_mode = True
+        snaps = hub.tracker.pin_current_vantage(station_id=req.station_id if req else None)
+        await hub.broadcast_dashboard_state()
+        return {"count": len(snaps), "snapshots": [v.model_dump(mode="json") for v in snaps]}
+
+    @application.post("/api/v1/single-station/clear")
+    async def clear_single_station_vantage() -> dict[str, Any]:
+        cleared = hub.tracker.clear_vantage_snapshots()
+        await hub.broadcast_dashboard_state()
+        return {"cleared": cleared, "snapshots": []}
 
     # --- 2D Likelihood Heatmap Endpoint ---
     @application.get("/api/v1/heatmap")

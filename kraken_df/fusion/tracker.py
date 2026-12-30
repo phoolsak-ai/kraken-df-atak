@@ -18,6 +18,7 @@ from kraken_df.models import (
     TargetTrack,
     TimeSyncQuality,
     TrackState,
+    VantageSnapshot,
 )
 
 
@@ -39,6 +40,10 @@ class FusionTracker:
         self._station_gps_fix: dict[str, bool] = {}
         # Latest bearing report per station
         self._recent_bearings: dict[str, BearingReport] = {}
+        # Spatially separated vantage snapshots for 1-Kraken Mobile / Multi-Point DF mode
+        # Each entry: (synthetic_report, base_station_id, manual_pin)
+        self._vantage_snapshots: list[tuple[BearingReport, str, bool]] = []
+        self._vantage_seq: int = 0
         self.tracks: dict[str, TargetTrack] = {}
         self._kalman_filters: dict[str, TargetKalmanFilter] = {}
         self._track_seq: int = 0
@@ -181,6 +186,10 @@ class FusionTracker:
         # Save latest bearing per station
         self._recent_bearings[report.station_id] = report
 
+        # In 1-Kraken Mobile / Multi-Point mode, also record spatially separated vantage snapshots
+        if self.config.single_station_mode:
+            self._record_vantage_snapshot(report, callsign, effective_ts)
+
         # Collect matching recent bearings within symmetric time window and frequency tolerance
         candidates: list[BearingReport] = []
         for st_id, rep in list(self._recent_bearings.items()):
@@ -188,6 +197,17 @@ class FusionTracker:
                 continue
             if abs(rep.freq_mhz - report.freq_mhz) <= self.config.freq_tolerance_mhz:
                 candidates.append(rep)
+
+        # Fallback to synthetic baseline snapshots when fewer than min_stations real stations report
+        if len(candidates) < self.config.min_stations and self.config.single_station_mode:
+            snap_candidates: list[BearingReport] = []
+            for snap_rep, _, _ in self._vantage_snapshots:
+                if abs((effective_ts - _ensure_utc(snap_rep.timestamp)).total_seconds()) > self.config.single_station_window_sec:
+                    continue
+                if abs(snap_rep.freq_mhz - report.freq_mhz) <= self.config.freq_tolerance_mhz:
+                    snap_candidates.append(snap_rep)
+            if len(snap_candidates) >= self.config.min_stations:
+                candidates = snap_candidates
 
         if len(candidates) < self.config.min_stations:
             return None
@@ -336,13 +356,141 @@ class FusionTracker:
             elif age >= self.config.track_stale_sec:
                 self.tracks[tid] = track.model_copy(update={"state": TrackState.STALE})
 
+        # Prune expired 1-Kraken vantage snapshots
+        self._prune_vantage_snapshots(ref_now)
+
+    def _prune_vantage_snapshots(self, ref_now: datetime) -> None:
+        if not self._vantage_snapshots:
+            return
+        max_age = self.config.single_station_window_sec
+        self._vantage_snapshots = [
+            entry
+            for entry in self._vantage_snapshots
+            if abs((ref_now - _ensure_utc(entry[0].timestamp)).total_seconds()) <= max_age
+        ]
+
+    def _record_vantage_snapshot(
+        self,
+        report: BearingReport,
+        callsign: str,
+        effective_ts: datetime,
+        force_pin: bool = False,
+    ) -> Optional[BearingReport]:
+        """Capture or refine a spatially separated bearing snapshot for 1-Kraken Mobile DF."""
+        self._prune_vantage_snapshots(effective_ts)
+        if report.confidence < self.config.min_confidence or report.power_db < self.config.min_power_db:
+            return None
+
+        base_id = report.station_id
+        min_spacing = 20.0 if force_pin else self.config.single_station_min_spacing_m
+
+        nearest_idx: Optional[int] = None
+        nearest_dist = float("inf")
+        same_group_indices: list[int] = []
+
+        for idx, (snap_rep, snap_base_id, _) in enumerate(self._vantage_snapshots):
+            if snap_base_id != base_id:
+                continue
+            if abs(snap_rep.freq_mhz - report.freq_mhz) > self.config.freq_tolerance_mhz:
+                continue
+            same_group_indices.append(idx)
+            dist = haversine_m(snap_rep.lat, snap_rep.lon, report.lat, report.lon)
+            if dist < nearest_dist:
+                nearest_dist = dist
+                nearest_idx = idx
+
+        # If still near an existing vantage point, refine it in-place when confidence is comparable/better
+        if nearest_idx is not None and nearest_dist < min_spacing:
+            old_rep, old_base, old_pin = self._vantage_snapshots[nearest_idx]
+            if force_pin or report.confidence >= (old_rep.confidence - 0.6):
+                updated_rep = report.model_copy(
+                    update={
+                        "station_id": old_rep.station_id,
+                        "callsign": old_rep.callsign,
+                        "timestamp": effective_ts,
+                    }
+                )
+                self._vantage_snapshots[nearest_idx] = (
+                    updated_rep,
+                    old_base,
+                    old_pin or force_pin,
+                )
+                return updated_rep
+            return old_rep
+
+        # Otherwise create a new spatially distinct virtual vantage point
+        self._vantage_seq += 1
+        snap_id = f"{base_id}#P{self._vantage_seq}"
+        snap_cs = f"{callsign}·P{self._vantage_seq}"
+        snap_rep = report.model_copy(
+            update={
+                "station_id": snap_id,
+                "callsign": snap_cs,
+                "timestamp": effective_ts,
+            }
+        )
+        self._vantage_snapshots.append((snap_rep, base_id, force_pin))
+
+        # Enforce max points per (station, freq) — prefer evicting oldest non-pinned point
+        same_group_indices = [
+            i
+            for i, (sr, sb, _) in enumerate(self._vantage_snapshots)
+            if sb == base_id and abs(sr.freq_mhz - report.freq_mhz) <= self.config.freq_tolerance_mhz
+        ]
+        while len(same_group_indices) > self.config.single_station_max_points:
+            non_pinned = [i for i in same_group_indices if not self._vantage_snapshots[i][2]]
+            evict_idx = non_pinned[0] if non_pinned else same_group_indices[0]
+            self._vantage_snapshots.pop(evict_idx)
+            same_group_indices = [
+                i
+                for i, (sr, sb, _) in enumerate(self._vantage_snapshots)
+                if sb == base_id and abs(sr.freq_mhz - report.freq_mhz) <= self.config.freq_tolerance_mhz
+            ]
+        return snap_rep
+
+    def pin_current_vantage(self, station_id: Optional[str] = None) -> list[VantageSnapshot]:
+        """Manually pin the latest bearing(s) as vantage snapshots (useful when relocating 1 Kraken on foot/car)."""
+        now = datetime.now(timezone.utc)
+        for st_id, rep in list(self._recent_bearings.items()):
+            if station_id and st_id != station_id:
+                continue
+            st = self.stations.get(st_id)
+            cs = st.callsign if st else (rep.callsign or st_id.upper())
+            self._record_vantage_snapshot(rep, cs, now, force_pin=True)
+        return self.get_vantage_snapshots()
+
+    def clear_vantage_snapshots(self) -> int:
+        count = len(self._vantage_snapshots)
+        self._vantage_snapshots.clear()
+        return count
+
+    def get_vantage_snapshots(self) -> list[VantageSnapshot]:
+        self._prune_vantage_snapshots(datetime.now(timezone.utc))
+        return [
+            VantageSnapshot(
+                snapshot_id=sr.station_id,
+                station_id=base_id,
+                callsign=sr.callsign or sr.station_id,
+                timestamp=sr.timestamp,
+                lat=sr.lat,
+                lon=sr.lon,
+                freq_mhz=sr.freq_mhz,
+                true_bearing_deg=sr.true_bearing_deg,
+                confidence=sr.confidence,
+                power_db=sr.power_db,
+                manual_pin=pinned,
+            )
+            for sr, base_id, pinned in self._vantage_snapshots
+        ]
+
     def clear_tracks(self) -> None:
         self.tracks.clear()
         self._kalman_filters.clear()
         self._recent_bearings.clear()
+        self._vantage_snapshots.clear()
 
     def get_active_bearings(self, freq_mhz: Optional[float] = None) -> list[BearingReport]:
-        """Return recent station bearings (optionally filtered near freq_mhz) for Heatmap / Calibration."""
+        """Return recent station bearings (or 1-Kraken vantage snapshots) for Heatmap / Calibration."""
         now = datetime.now(timezone.utc)
         out: list[BearingReport] = []
         for rep in self._recent_bearings.values():
@@ -351,6 +499,16 @@ class FusionTracker:
             if freq_mhz is not None and abs(rep.freq_mhz - freq_mhz) > self.config.freq_tolerance_mhz:
                 continue
             out.append(rep)
+
+        if len(out) < 2 and self.config.single_station_mode:
+            self._prune_vantage_snapshots(now)
+            snap_out: list[BearingReport] = []
+            for snap_rep, _, _ in self._vantage_snapshots:
+                if freq_mhz is not None and abs(snap_rep.freq_mhz - freq_mhz) > self.config.freq_tolerance_mhz:
+                    continue
+                snap_out.append(snap_rep)
+            if len(snap_out) >= 2:
+                return snap_out
         return out
 
     def get_active_tracks(self, confirmed_only: bool = False) -> list[TargetTrack]:
