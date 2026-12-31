@@ -190,3 +190,149 @@ def test_web_dashboard_contains_xss_escaping_helpers() -> None:
     assert "${escHtml(t.callsign)}" in src
     assert "${escHtml(m.name)}" in src
     assert "${escHtml(w.label)}" in src
+
+
+@pytest.mark.asyncio
+async def test_telegram_alert_uses_escaped_html_mode() -> None:
+    from kraken_df.models import AlertChannelConfig, AlertEvent
+    from kraken_df.server.alerts import AlertEngine
+
+    captured: list[dict] = []
+
+    class DummyResp:
+        status_code = 200
+        text = "ok"
+
+    class DummyHttp:
+        async def post(self, url: str, json: dict) -> DummyResp:
+            captured.append({"url": url, "json": json})
+            return DummyResp()
+
+        async def aclose(self) -> None:
+            pass
+
+    eng = AlertEngine(
+        config=AlertChannelConfig(
+            enabled=True,
+            telegram_enabled=True,
+            telegram_bot_token="123456:ABCDEF",
+            telegram_chat_id="-100999",
+        )
+    )
+    eng._http = DummyHttp()  # type: ignore[assignment]
+
+    ev = AlertEvent(
+        alert_id="alt-1",
+        rule_type="watchlist",
+        rule_id="wl-1",
+        rule_name="Zone_1 <Restricted> *Alpha*",
+        track_id="RF-001",
+        callsign="DF_ALPHA_<1>",
+        freq_mhz=168.275,
+        lat=13.7563,
+        lon=100.5018,
+        mgrs="47P PR 62474 21284",
+        cep_m=120.0,
+        message="test",
+    )
+    await eng._send_telegram(ev)
+    assert len(captured) == 1
+    body = captured[0]["json"]
+    assert body["parse_mode"] == "HTML"
+    assert "&lt;Restricted&gt;" in body["text"]
+    assert "Zone_1" in body["text"]
+    assert "DF_ALPHA_&lt;1&gt;" in body["text"]
+
+
+@pytest.mark.asyncio
+async def test_edge_malformed_json_and_gpsd_resilience() -> None:
+    from kraken_df.edge.gps_heading import PoseProvider
+    from kraken_df.edge.kraken_client import parse_doa_payload
+    from kraken_df.models import StationMode
+
+    # Half-written / corrupted JSON from krakensdr_doa must return [] cleanly
+    assert parse_doa_payload('{"doa_deg": 45.0, "broken') == []
+    assert parse_doa_payload("[{bad json") == []
+
+    # Mock gpsd sending a malformed JSON line followed by a valid TPV fix
+    async def mock_gpsd(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readline()  # ?WATCH=...
+        writer.write(b"{corrupted partial line\n")
+        writer.write(b'{"class":"TPV","mode":3,"lat":13.7711,"lon":100.5222,"alt":25.0,"speed":5.0,"track":135.0}\n')
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        writer.close()
+        await writer.wait_closed()
+
+    srv = await asyncio.start_server(mock_gpsd, "127.0.0.1", 0)
+    port = srv.sockets[0].getsockname()[1]
+    pose = PoseProvider(mode=StationMode.MOBILE, gps_source="gpsd", gpsd_host="127.0.0.1", gpsd_port=port)
+    pose.start()
+    try:
+        await asyncio.sleep(0.12)
+        p = pose.get_pose()
+        assert p.has_gps_lock is True
+        assert abs(p.lat - 13.7711) < 1e-4
+        assert abs(p.lon - 100.5222) < 1e-4
+        assert abs(p.heading_deg - 135.0) < 0.1
+    finally:
+        await pose.stop()
+        srv.close()
+        await srv.wait_closed()
+
+
+def test_sqlite_detection_store_wal_mode_and_auto_pruning(tmp_path: Path) -> None:
+    from kraken_df.models import BandType, ErrorEllipse, TargetTrack, TrackState
+    from kraken_df.server.storage import DetectionStore
+
+    db_file = tmp_path / "wal_test.db"
+    store = DetectionStore(db_path=str(db_file), max_rows=100, prune_every=20)
+    try:
+        mode = store._conn.execute("PRAGMA journal_mode;").fetchone()[0]
+        assert str(mode).lower() == "wal"
+
+        # Insert 135 rows -> auto-prune keeps count <= 100
+        for i in range(135):
+            trk = TargetTrack(
+                track_id=f"RF-{i:03d}",
+                callsign=f"VHF-{i}",
+                freq_mhz=145.0,
+                band=BandType.VHF,
+                state=TrackState.CONFIRMED,
+                lat=13.7563,
+                lon=100.5018,
+                ellipse=ErrorEllipse(semi_major_m=150.0, semi_minor_m=100.0, angle_deg=0.0, cep_m=125.0),
+                gdop=1.5,
+                rms_residual_deg=1.0,
+                avg_confidence=8.0,
+                max_power_db=-50.0,
+                num_stations=3,
+            )
+            store.record_track(trk)
+
+        store.prune_old_rows()
+        total = store._conn.execute("SELECT COUNT(*) FROM target_fixes").fetchone()[0]
+        assert total == 100
+        # Newest row (RF-134) is preserved
+        newest = store.recent_fixes(limit=1)[0]
+        assert newest["track_id"] == "RF-134"
+    finally:
+        store.close()
+
+
+def test_ws_station_reconnect_does_not_evict_new_socket(tmp_path: Path) -> None:
+    app = create_app(_make_config(tmp_path))
+    with TestClient(app) as client:
+        # First connection opens, then a newer connection for the SAME station_id connects before old closes
+        ws_old = client.websocket_connect("/ws/station/kraken-1")
+        ws_old.__enter__()
+        ws_new = client.websocket_connect("/ws/station/kraken-1")
+        ws_new.__enter__()
+        try:
+            # Close the old stale socket; new socket MUST remain registered!
+            ws_old.__exit__(None, None, None)
+            assert "kraken-1" in app.state.hub.station_sockets
+        finally:
+            ws_new.__exit__(None, None, None)
+        assert "kraken-1" not in app.state.hub.station_sockets
+

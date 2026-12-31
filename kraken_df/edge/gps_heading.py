@@ -81,7 +81,12 @@ class PoseProvider:
                     line = await reader.readline()
                     if not line:
                         break
-                    msg = json.loads(line.decode("utf-8", errors="ignore"))
+                    try:
+                        msg = json.loads(line.decode("utf-8", errors="ignore"))
+                    except ValueError:
+                        continue
+                    if not isinstance(msg, dict):
+                        continue
                     if msg.get("class") == "TPV" and msg.get("mode", 0) >= 2:
                         lat = msg.get("lat")
                         lon = msg.get("lon")

@@ -67,7 +67,11 @@ def parse_doa_payload(text: str, invert_doa: bool = False) -> list[KrakenDoaRead
 
     # JSON format support
     if stripped.startswith("{") or stripped.startswith("["):
-        data = json.loads(stripped)
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            logger.debug("Ignoring malformed JSON payload from krakensdr_doa")
+            return []
         items = data if isinstance(data, list) else [data]
         for item in items:
             if not isinstance(item, dict):

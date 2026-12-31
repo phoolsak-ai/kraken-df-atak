@@ -10,10 +10,18 @@ from kraken_df.models import TargetTrack
 
 
 class DetectionStore:
-    """Lightweight SQLite store for historical RF emitter fixes."""
+    """Lightweight SQLite store for historical RF emitter fixes with WAL mode & retention cap."""
 
-    def __init__(self, db_path: str = "data/kraken_df.db") -> None:
+    def __init__(
+        self,
+        db_path: str = "data/kraken_df.db",
+        max_rows: int = 100_000,
+        prune_every: int = 500,
+    ) -> None:
         self.db_path = Path(db_path)
+        self.max_rows = max(100, int(max_rows))
+        self.prune_every = max(1, int(prune_every))
+        self._inserts_since_prune: int = 0
         if str(db_path) != ":memory:":
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
@@ -21,6 +29,9 @@ class DetectionStore:
         self._init_schema()
 
     def _init_schema(self) -> None:
+        if str(self.db_path) != ":memory:":
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS target_fixes (
@@ -43,7 +54,26 @@ class DetectionStore:
             )
             """
         )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_target_fixes_ts ON target_fixes(timestamp)"
+        )
         self._conn.commit()
+
+    def prune_old_rows(self) -> int:
+        """Delete oldest rows exceeding self.max_rows to bound disk growth."""
+        cur = self._conn.execute(
+            """
+            DELETE FROM target_fixes
+            WHERE id NOT IN (
+                SELECT id FROM target_fixes ORDER BY id DESC LIMIT ?
+            )
+            """,
+            (self.max_rows,),
+        )
+        deleted = cur.rowcount if cur.rowcount is not None and cur.rowcount > 0 else 0
+        if deleted:
+            self._conn.commit()
+        return deleted
 
     def record_track(self, track: TargetTrack) -> None:
         self._conn.execute(
@@ -72,6 +102,10 @@ class DetectionStore:
                 track.max_power_db,
             ),
         )
+        self._inserts_since_prune += 1
+        if self._inserts_since_prune >= self.prune_every:
+            self._inserts_since_prune = 0
+            self.prune_old_rows()
         self._conn.commit()
 
     def recent_fixes(self, limit: int = 100) -> list[dict[str, Any]]:

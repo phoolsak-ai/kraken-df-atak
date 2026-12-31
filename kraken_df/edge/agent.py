@@ -246,6 +246,7 @@ class KrakenEdgeAgent:
             await asyncio.sleep(self.timesync_interval_sec)
 
     async def _poll_loop(self) -> None:
+        last_warn_mono = 0.0
         while self._running:
             try:
                 reports = await self._poll_and_build_reports()
@@ -258,11 +259,17 @@ class KrakenEdgeAgent:
                         except Exception:
                             self._ws = None
                     # Fallback to HTTP POST
-                    await self._http.post(self.server_http_url, json=payload)
+                    resp = await self._http.post(self.server_http_url, json=payload)
+                    resp.raise_for_status()
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                logger.debug("Poll/send cycle warning: %s", exc)
+                now_m = time.monotonic()
+                if now_m - last_warn_mono >= 30.0:
+                    logger.warning("Edge poll/send cycle failed (WS & HTTP): %s", exc)
+                    last_warn_mono = now_m
+                else:
+                    logger.debug("Poll/send cycle warning: %s", exc)
             await asyncio.sleep(self.poll_interval_sec)
 
     async def run(self) -> None:

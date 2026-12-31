@@ -224,16 +224,22 @@ class AlertEngine:
                 asyncio.create_task(self._send_webhook(ev))
 
     async def _send_telegram(self, ev: AlertEvent) -> None:
+        import html as _html
+
         url = f"https://api.telegram.org/bot{self.config.telegram_bot_token}/sendMessage"
         maps_url = f"https://maps.google.com/?q={ev.lat:.6f},{ev.lon:.6f}"
+        rule_type = _html.escape(ev.rule_type.upper())
+        rule_name = _html.escape(ev.rule_name)
+        callsign = _html.escape(ev.callsign)
+        mgrs = _html.escape(ev.mgrs)
         text = (
-            f"🚨 *KRAKEN-DF ALERT ({ev.rule_type.upper()})*\n"
-            f"*Rule:* {ev.rule_name}\n"
-            f"*Target:* {ev.callsign} (`{ev.freq_mhz:.4f} MHz`)\n"
-            f"*Lat/Lon:* `{ev.lat:.6f}, {ev.lon:.6f}`\n"
-            f"*MGRS:* `{ev.mgrs}`\n"
-            f"*95% CEP:* ±{ev.cep_m:.0f} m\n"
-            f"[Open in Google Maps]({maps_url})"
+            f"🚨 <b>KRAKEN-DF ALERT ({rule_type})</b>\n"
+            f"<b>Rule:</b> {rule_name}\n"
+            f"<b>Target:</b> {callsign} (<code>{ev.freq_mhz:.4f} MHz</code>)\n"
+            f"<b>Lat/Lon:</b> <code>{ev.lat:.6f}, {ev.lon:.6f}</code>\n"
+            f"<b>MGRS:</b> <code>{mgrs}</code>\n"
+            f"<b>95% CEP:</b> ±{ev.cep_m:.0f} m\n"
+            f'<a href="{maps_url}">Open in Google Maps</a>'
         )
         try:
             r = await self._http.post(
@@ -241,7 +247,7 @@ class AlertEngine:
                 json={
                     "chat_id": self.config.telegram_chat_id,
                     "text": text,
-                    "parse_mode": "Markdown",
+                    "parse_mode": "HTML",
                     "disable_web_page_preview": True,
                 },
             )
