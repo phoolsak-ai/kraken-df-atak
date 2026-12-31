@@ -559,6 +559,10 @@ class DeploymentPlan(BaseModel):
 class ServerAppConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8080
+    api_token: Optional[str] = Field(
+        default=None,
+        description="Optional Bearer / X-API-Key token protecting /api/v1/* and /ws/* endpoints (or KRAKEN_DF_API_TOKEN env var)",
+    )
     db_path: str = "data/kraken_df.db"
     area_state_path: str = "data/area_config.json"
     plan_state_path: str = "data/deployment_plan.json"

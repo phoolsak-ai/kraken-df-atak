@@ -179,34 +179,52 @@ class TerrainElevationProvider:
             tiles.append({"filename": p.name, "size_mb": round(sz / (1024 * 1024), 2), "resolution": res})
         return tiles
 
-    def import_srtm_upload(self, filename: str, raw_bytes: bytes) -> list[str]:
-        """Save an uploaded .hgt file or extract .hgt files from a .zip into data/srtm/."""
+    def import_srtm_from_path(self, filename: str, src_path: Path) -> list[str]:
+        """Stream-import an uploaded .hgt file or extract .hgt members from a .zip on disk."""
+        import shutil
+
         self.srtm_dir.mkdir(parents=True, exist_ok=True)
         imported: list[str] = []
         lower = filename.lower()
         if lower.endswith(".zip"):
-            import io
-
-            with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
+            with zipfile.ZipFile(src_path, "r") as zf:
                 for member in zf.namelist():
                     if member.lower().endswith(".hgt") and not member.endswith("/"):
                         base = Path(member).name.upper()
                         if base.endswith(".HGT"):
                             base = base[:-4] + ".hgt"
                         dest = self.srtm_dir / base
-                        dest.write_bytes(zf.read(member))
+                        with zf.open(member, "r") as src_fh, dest.open("wb") as dst_fh:
+                            shutil.copyfileobj(src_fh, dst_fh, length=1024 * 1024)
                         imported.append(base)
         elif lower.endswith(".hgt"):
             base = Path(filename).name.upper()
             base = base[:-4] + ".hgt"
             dest = self.srtm_dir / base
-            dest.write_bytes(raw_bytes)
+            with src_path.open("rb") as src_fh, dest.open("wb") as dst_fh:
+                shutil.copyfileobj(src_fh, dst_fh, length=1024 * 1024)
             imported.append(base)
         else:
             raise ValueError("Unsupported file type — upload .hgt or .hgt.zip SRTM files")
         if not imported:
             raise ValueError("No .hgt files found inside archive")
         return imported
+
+    def import_srtm_upload(self, filename: str, raw_bytes: bytes) -> list[str]:
+        """Save an uploaded .hgt file or extract .hgt files from a .zip into data/srtm/."""
+        import tempfile
+
+        suffix = ".zip" if filename.lower().endswith(".zip") else ".hgt"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = Path(tf.name)
+        try:
+            return self.import_srtm_from_path(filename, tmp_path)
+        finally:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def status_dict(self) -> dict[str, Any]:
         return {

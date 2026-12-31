@@ -40,6 +40,7 @@ class AtakPublisher:
         self._udp_ucast_sock: Optional[socket.socket] = None
         self._tak_reader: Optional[asyncio.StreamReader] = None
         self._tak_writer: Optional[asyncio.StreamWriter] = None
+        self._tak_drain_task: Optional[asyncio.Task[None]] = None
         self._tak_lock = asyncio.Lock()
         self._last_tak_attempt: float = 0.0
         self._last_publish_ts: dict[str, float] = {}
@@ -71,16 +72,39 @@ class AtakPublisher:
         ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
         if self.config.tak_server_ca_cert:
             ctx.load_verify_locations(cafile=self.config.tak_server_ca_cert)
+            ctx.check_hostname = bool(self.config.tak_server_verify_hostname)
         else:
+            # Cannot enable check_hostname when verify_mode is CERT_NONE
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        ctx.check_hostname = self.config.tak_server_verify_hostname
         if self.config.tak_server_client_cert:
             ctx.load_cert_chain(
                 certfile=self.config.tak_server_client_cert,
                 keyfile=self.config.tak_server_client_key,
             )
         return ctx
+
+    async def _tak_drain_loop(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Continuously drain incoming TAK Server traffic so OS TCP receive buffers never stall."""
+        try:
+            while True:
+                chunk = await reader.read(4096)
+                if not chunk:
+                    # Remote TAK Server closed the socket
+                    break
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            logger.debug("TAK Server reader loop ended: %s", exc)
+        finally:
+            if self._tak_writer is writer:
+                self.tak_connected = False
+                self._tak_writer = None
+                self._tak_reader = None
+                try:
+                    writer.close()
+                except Exception:
+                    pass
 
     async def _ensure_tak_connection(self) -> bool:
         if not self.config.tak_server_enabled:
@@ -100,7 +124,7 @@ class AtakPublisher:
                 return True
             try:
                 ssl_ctx = self._build_tls_context() if self.config.tak_server_use_tls else None
-                self._tak_reader, self._tak_writer = await asyncio.wait_for(
+                reader, writer = await asyncio.wait_for(
                     asyncio.open_connection(
                         self.config.tak_server_host,
                         self.config.tak_server_port,
@@ -108,6 +132,10 @@ class AtakPublisher:
                     ),
                     timeout=5.0,
                 )
+                self._tak_reader, self._tak_writer = reader, writer
+                if self._tak_drain_task is not None and not self._tak_drain_task.done():
+                    self._tak_drain_task.cancel()
+                self._tak_drain_task = asyncio.create_task(self._tak_drain_loop(reader, writer))
                 self.tak_connected = True
                 self.last_error = None
                 logger.info(
@@ -139,10 +167,18 @@ class AtakPublisher:
         self._udp_mcast_sock = None
         self._udp_ucast_sock = None
 
+        if self._tak_drain_task is not None:
+            self._tak_drain_task.cancel()
+            try:
+                await self._tak_drain_task
+            except asyncio.CancelledError:
+                pass
+            self._tak_drain_task = None
+
         if self._tak_writer is not None:
             try:
                 self._tak_writer.close()
-                await self._tak_writer.wait_closed()
+                await asyncio.wait_for(self._tak_writer.wait_closed(), timeout=2.0)
             except Exception:
                 pass
         self._tak_writer = None
@@ -183,22 +219,29 @@ class AtakPublisher:
                     self.last_error = f"UDP Unicast ({target}) error: {exc}"
                     logger.warning(self.last_error)
 
-        # 3. TAK Server TCP / TLS
+        # 3. TAK Server TCP / TLS (serialized with lock + bounded drain timeout)
         if self.config.tak_server_enabled:
-            if await self._ensure_tak_connection() and self._tak_writer is not None:
-                try:
-                    self._tak_writer.write(payload + b"\n")
-                    await self._tak_writer.drain()
-                    sent_any = True
-                except Exception as exc:
-                    self.last_error = f"TAK Server write error: {exc}"
-                    logger.warning(self.last_error)
-                    self.tak_connected = False
-                    try:
-                        self._tak_writer.close()
-                    except Exception:
-                        pass
-                    self._tak_writer = None
+            if await self._ensure_tak_connection():
+                async with self._tak_lock:
+                    writer = self._tak_writer
+                    if writer is not None and not writer.is_closing():
+                        try:
+                            writer.write(payload + b"\n")
+                            await asyncio.wait_for(writer.drain(), timeout=3.0)
+                            sent_any = True
+                        except Exception as exc:
+                            self.last_error = f"TAK Server write error: {exc}"
+                            logger.warning(self.last_error)
+                            self.tak_connected = False
+                            if self._tak_drain_task is not None:
+                                self._tak_drain_task.cancel()
+                                self._tak_drain_task = None
+                            try:
+                                writer.close()
+                            except Exception:
+                                pass
+                            self._tak_writer = None
+                            self._tak_reader = None
 
         if sent_any:
             self.packets_sent += 1

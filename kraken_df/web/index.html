@@ -935,6 +935,41 @@
       return pts;
     }
 
+    function escHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function escJsArg(val) {
+      return escHtml(JSON.stringify(String(val ?? "")));
+    }
+
+    // Optional API token support (reads ?token=... or localStorage['kraken_api_token'])
+    const _urlTok = new URLSearchParams(location.search).get("token");
+    if (_urlTok) { try { localStorage.setItem("kraken_api_token", _urlTok); } catch (_) {} }
+    function getApiToken() {
+      try { return _urlTok || localStorage.getItem("kraken_api_token") || ""; } catch (_) { return _urlTok || ""; }
+    }
+    const _origFetch = window.fetch.bind(window);
+    window.fetch = (input, init = {}) => {
+      const tok = getApiToken();
+      if (tok && typeof input === "string" && input.startsWith("/api/")) {
+        const headers = new Headers(init.headers || {});
+        if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${tok}`);
+        init = { ...init, headers };
+      }
+      return _origFetch(input, init);
+    };
+    function authDownloadUrl(path) {
+      const tok = getApiToken();
+      if (!tok) return path;
+      return path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(tok);
+    }
+
     function copyText(txt, btn) {
       navigator.clipboard?.writeText(txt).catch(() => {});
       if (btn) { const old = btn.textContent; btn.textContent = "Copied"; setTimeout(() => btn.textContent = old, 1000); }
@@ -1092,15 +1127,15 @@
         const band = (ch.band || (ch.freq_mhz < 300 ? "VHF" : "UHF")).toLowerCase();
         return `
           <div class="${cls}">
-            <input type="checkbox" ${ch.enabled ? "checked" : ""} onchange="toggleScanChannel('${ch.channel_id}', this.checked)" />
+            <input type="checkbox" ${ch.enabled ? "checked" : ""} onchange="toggleScanChannel(${escJsArg(ch.channel_id)}, this.checked)" />
             <div>
               <div style="font-weight:600;color:${ch.enabled ? "var(--text)" : "var(--muted)"};">
-                <span class="badge ${band}" style="margin-right:4px;">${band.toUpperCase()}</span>${ch.label}
+                <span class="badge ${escHtml(band)}" style="margin-right:4px;">${escHtml(band.toUpperCase())}</span>${escHtml(ch.label)}
               </div>
-              <div class="hop-meta">${ch.freq_mhz.toFixed(4)} MHz &bull; UCA ${ch.ant_spacing_m ? ch.ant_spacing_m.toFixed(2) + "m" : "auto"}</div>
+              <div class="hop-meta">${Number(ch.freq_mhz).toFixed(4)} MHz &bull; UCA ${ch.ant_spacing_m ? Number(ch.ant_spacing_m).toFixed(2) + "m" : "auto"}</div>
             </div>
-            <span class="hop-meta" style="color:${ch.hit_count > 0 ? "var(--amber)" : "var(--muted)"}">${ch.hit_count} hits</span>
-            <button class="icon-btn" onclick="deleteScanChannel('${ch.channel_id}')">&times;</button>
+            <span class="hop-meta" style="color:${ch.hit_count > 0 ? "var(--amber)" : "var(--muted)"}">${Number(ch.hit_count || 0)} hits</span>
+            <button class="icon-btn" onclick="deleteScanChannel(${escJsArg(ch.channel_id)})">&times;</button>
           </div>`;
       }).join("") : '<div class="empty">No channels in hopping list.</div>';
     }
@@ -1124,8 +1159,8 @@
       const wl = al.watchlist || [];
       document.getElementById("watchlistBox").innerHTML = wl.length ? wl.map(w => `
         <div class="list-item">
-          <div><b>${w.label}</b> <span class="hop-meta">${w.freq_mhz.toFixed(4)} MHz (&plusmn;${(w.tolerance_mhz*1000).toFixed(0)} kHz)</span></div>
-          <button class="icon-btn" onclick="deleteWatchlist('${w.entry_id}')">&times;</button>
+          <div><b>${escHtml(w.label)}</b> <span class="hop-meta">${Number(w.freq_mhz).toFixed(4)} MHz (&plusmn;${(Number(w.tolerance_mhz)*1000).toFixed(0)} kHz)</span></div>
+          <button class="icon-btn" onclick="deleteWatchlist(${escJsArg(w.entry_id)})">&times;</button>
         </div>`).join("") : '<div class="empty">No watchlist frequencies configured.</div>';
 
       // Geofence zones + draw on map
@@ -1134,12 +1169,12 @@
       document.getElementById("geofenceBox").innerHTML = gfs.length ? gfs.map(g => {
         if (g.enabled && g.polygon && g.polygon.length >= 3) {
           L.polygon(g.polygon, { color: "#ef4444", weight: 2, dashArray: "5,5", fillColor: "#ef4444", fillOpacity: 0.12 })
-            .bindTooltip(`GEOFENCE: ${g.name}`).addTo(layerGeofences);
+            .bindTooltip(`GEOFENCE: ${escHtml(g.name)}`).addTo(layerGeofences);
         }
         return `
           <div class="list-item">
-            <div><b>${g.name}</b> <span class="hop-meta">(${g.polygon.length} pts)</span></div>
-            <button class="icon-btn" onclick="deleteGeofence('${g.zone_id}')">&times;</button>
+            <div><b>${escHtml(g.name)}</b> <span class="hop-meta">(${g.polygon.length} pts)</span></div>
+            <button class="icon-btn" onclick="deleteGeofence(${escJsArg(g.zone_id)})">&times;</button>
           </div>`;
       }).join("") : '<div class="empty">No geofence polygons defined.</div>';
 
@@ -1156,8 +1191,8 @@
       }
       document.getElementById("alertEventsBox").innerHTML = evs.length ? evs.map(e => `
         <div class="cot-entry" style="font-size:10.5px;">
-          <div style="color:#fca5a5;font-weight:700;">[${e.rule_type.toUpperCase()}] ${e.rule_name} &bull; ${e.timestamp.slice(11,19)}Z</div>
-          <div style="color:var(--muted);font-family:var(--mono);">${e.callsign} @ ${e.mgrs || (e.lat.toFixed(4)+","+e.lon.toFixed(4))}</div>
+          <div style="color:#fca5a5;font-weight:700;">[${escHtml(String(e.rule_type || "").toUpperCase())}] ${escHtml(e.rule_name)} &bull; ${escHtml(String(e.timestamp || "").slice(11,19))}Z</div>
+          <div style="color:var(--muted);font-family:var(--mono);">${escHtml(e.callsign)} @ ${escHtml(e.mgrs || (Number(e.lat).toFixed(4)+","+Number(e.lon).toFixed(4)))}</div>
         </div>`).join("") : '<div class="empty">No alerts triggered yet.</div>';
     }
 
@@ -1176,14 +1211,14 @@
       document.getElementById("missionsList").innerHTML = list.length ? list.map(m => `
         <div class="list-item" style="flex-direction:column;align-items:stretch;">
           <div style="display:flex;justify-content:space-between;">
-            <b>${m.name}</b>
-            <span class="hop-meta">${m.frame_count}f &bull; ${m.duration_sec}s</span>
+            <b>${escHtml(m.name)}</b>
+            <span class="hop-meta">${Number(m.frame_count || 0)}f &bull; ${Number(m.duration_sec || 0)}s</span>
           </div>
           <div class="btn-row" style="margin-top:4px;">
-            <button class="primary" style="padding:2px 7px;font-size:10.5px;" onclick="loadReplay('${m.mission_id}')">Replay</button>
-            <button style="padding:2px 7px;font-size:10.5px;" onclick="window.open('/api/v1/missions/${m.mission_id}/export.kml','_blank')">KML</button>
-            <button style="padding:2px 7px;font-size:10.5px;" onclick="window.open('/api/v1/missions/${m.mission_id}/export.kmz','_blank')">KMZ</button>
-            <button class="icon-btn" onclick="deleteMission('${m.mission_id}')">&times;</button>
+            <button class="primary" style="padding:2px 7px;font-size:10.5px;" onclick="loadReplay(${escJsArg(m.mission_id)})">Replay</button>
+            <button style="padding:2px 7px;font-size:10.5px;" onclick="window.open(authDownloadUrl('/api/v1/missions/' + encodeURIComponent(${escJsArg(m.mission_id)}) + '/export.kml'),'_blank')">KML</button>
+            <button style="padding:2px 7px;font-size:10.5px;" onclick="window.open(authDownloadUrl('/api/v1/missions/' + encodeURIComponent(${escJsArg(m.mission_id)}) + '/export.kmz'),'_blank')">KMZ</button>
+            <button class="icon-btn" onclick="deleteMission(${escJsArg(m.mission_id)})">&times;</button>
           </div>
         </div>`).join("") : '<div class="empty">No recorded missions yet.</div>';
     }
@@ -1336,18 +1371,18 @@
         return `
           <div style="border-top:1px solid var(--border);padding-top:7px;margin-top:7px;">
             <div class="card-head" style="margin-bottom:3px;">
-              <b style="font-size:11.5px;">${st.callsign}</b>
+              <b style="font-size:11.5px;">${escHtml(st.callsign)}</b>
               <div>
-                <span class="badge ${st.mode}">${st.mode}</span>
+                <span class="badge ${escHtml(st.mode)}">${escHtml(st.mode)}</span>
                 <span class="badge ${st.online ? "fixed" : "stale"}">${st.online ? "ONLINE" : "OFFLINE"}</span>
               </div>
             </div>
             <div class="kv-grid">
-              <div><span>POS:</span> <b>${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}</b></div>
-              <div><span>HDG / CAL:</span> <b>${st.heading_deg.toFixed(0)}&deg; / ${(st.cal_offset_deg || 0).toFixed(1)}&deg;</b></div>
-              <div><span>LOB:</span> <b>${st.last_bearing_deg !== null ? st.last_bearing_deg.toFixed(1) + "&deg;" : "--"}</b></div>
-              <div><span>CONF/PWR:</span> <b>${st.last_confidence !== null ? st.last_confidence.toFixed(1) : "--"} / ${st.last_power_db !== null ? st.last_power_db.toFixed(0) + "dB" : "--"}</b></div>
-              <div><span>TIME:</span> <b style="color:${syncColor}">${st.time_source || "LOCAL"} (${offTxt}${st.clock_compensated ? " COMP" : ""})</b></div>
+              <div><span>POS:</span> <b>${Number(st.lat).toFixed(4)}, ${Number(st.lon).toFixed(4)}</b></div>
+              <div><span>HDG / CAL:</span> <b>${Number(st.heading_deg).toFixed(0)}&deg; / ${Number(st.cal_offset_deg || 0).toFixed(1)}&deg;</b></div>
+              <div><span>LOB:</span> <b>${st.last_bearing_deg !== null ? Number(st.last_bearing_deg).toFixed(1) + "&deg;" : "--"}</b></div>
+              <div><span>CONF/PWR:</span> <b>${st.last_confidence !== null ? Number(st.last_confidence).toFixed(1) : "--"} / ${st.last_power_db !== null ? Number(st.last_power_db).toFixed(0) + "dB" : "--"}</b></div>
+              <div><span>TIME:</span> <b style="color:${syncColor}">${escHtml(st.time_source || "LOCAL")} (${escHtml(offTxt)}${st.clock_compensated ? " COMP" : ""})</b></div>
               <div><span>GPS:</span> <b style="color:${st.gps_fix ? "var(--emerald)" : "var(--amber)"}">${st.gps_fix ? "LOCK" : "NO FIX"}</b></div>
               <div style="grid-column:span 2;"><span>PI HEALTH:</span> ${piStr}</div>
             </div>
@@ -1372,25 +1407,25 @@
           ? `${(t.speed_mps * 3.6).toFixed(1)} km/h @ ${(t.course_deg || 0).toFixed(0)}&deg;`
           : "Stationary";
         const tagsHtml = (t.alert_tags && t.alert_tags.length)
-          ? `<div style="margin-bottom:4px;">${t.alert_tags.map(tg => `<span class="badge confirmed" style="margin-right:3px;">${tg}</span>`).join("")}</div>`
+          ? `<div style="margin-bottom:4px;">${t.alert_tags.map(tg => `<span class="badge confirmed" style="margin-right:3px;">${escHtml(tg)}</span>`).join("")}</div>`
           : "";
         return `
           <div style="border-top:1px solid var(--border);padding-top:7px;margin-top:7px;">
             <div class="card-head" style="margin-bottom:3px;">
-              <b style="font-size:11.5px;color:#fca5a5;">${t.callsign}</b>
+              <b style="font-size:11.5px;color:#fca5a5;">${escHtml(t.callsign)}</b>
               <div>
-                <span class="badge ${t.band.toLowerCase()}">${t.band}</span>
-                <span class="badge ${t.state}">${t.state}</span>
+                <span class="badge ${escHtml(String(t.band || "").toLowerCase())}">${escHtml(t.band)}</span>
+                <span class="badge ${escHtml(t.state)}">${escHtml(t.state)}</span>
               </div>
             </div>
             ${tagsHtml}
             <div class="kv-grid">
-              <div><span>LAT/LON:</span> <b>${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}</b></div>
-              <div><span>95% CEP:</span> <b>&plusmn;${t.ellipse.cep_m.toFixed(0)} m</b></div>
+              <div><span>LAT/LON:</span> <b>${Number(t.lat).toFixed(5)}, ${Number(t.lon).toFixed(5)}</b></div>
+              <div><span>95% CEP:</span> <b>&plusmn;${Number(t.ellipse.cep_m).toFixed(0)} m</b></div>
               <div><span>VEL:</span> <b style="color:var(--amber)">${velTxt}</b></div>
-              <div><span>GDOP/STN:</span> <b>${t.gdop} / ${t.num_stations}</b></div>
+              <div><span>GDOP/STN:</span> <b>${Number(t.gdop)} / ${Number(t.num_stations)}</b></div>
             </div>
-            ${t.mgrs ? `<div class="mgrs-line"><span>MGRS: ${t.mgrs}</span><button class="copy-mini" onclick="copyText('${t.mgrs}', this)">Copy</button></div>` : ""}
+            ${t.mgrs ? `<div class="mgrs-line"><span>MGRS: ${escHtml(t.mgrs)}</span><button class="copy-mini" onclick="copyText(${escJsArg(t.mgrs)}, this)">Copy</button></div>` : ""}
           </div>`;
       }).join("") : '<div class="empty">Waiting for 2+ intersecting station bearings...</div>';
     }
@@ -1739,22 +1774,22 @@
         return;
       }
       if (!pr.valid) {
-        box.innerHTML = `<div style="color:var(--red);font-size:11px;">${pr.reason || "Invalid geometry"}</div>`;
+        box.innerHTML = `<div style="color:var(--red);font-size:11px;">${escHtml(pr.reason || "Invalid geometry")}</div>`;
         return;
       }
       const rows = (pr.stations || []).map(s => `
         <div class="list-item" style="font-size:10.5px;">
-          <b>${s.callsign}</b>
-          <span class="hop-meta">${s.distance_km}km @ ${s.azimuth_deg}&deg; | ${s.est_rx_dbm}dBm | <b style="color:${s.in_los ? "var(--emerald)" : "var(--red)"}">${s.in_los ? "LOS OK" : "NO LOS"}</b></span>
+          <b>${escHtml(s.callsign)}</b>
+          <span class="hop-meta">${Number(s.distance_km)}km @ ${Number(s.azimuth_deg)}&deg; | ${Number(s.est_rx_dbm)}dBm | <b style="color:${s.in_los ? "var(--emerald)" : "var(--red)"}">${s.in_los ? "LOS OK" : "NO LOS"}</b></span>
         </div>`).join("");
       box.innerHTML = `
         <div class="kv-grid" style="margin-bottom:4px;">
-          <div><span>95% CEP:</span> <b style="color:${cepColor(pr.cep_m)}">&plusmn;${pr.cep_m.toFixed(0)} m</b></div>
-          <div><span>GDOP:</span> <b>${pr.gdop}</b></div>
-          <div><span>CROSSING:</span> <b>${pr.best_crossing_deg}&deg;</b></div>
-          <div><span>IN RLOS:</span> <b>${pr.stations_in_los}/${(pr.stations||[]).length}</b></div>
+          <div><span>95% CEP:</span> <b style="color:${cepColor(pr.cep_m)}">&plusmn;${Number(pr.cep_m).toFixed(0)} m</b></div>
+          <div><span>GDOP:</span> <b>${Number(pr.gdop)}</b></div>
+          <div><span>CROSSING:</span> <b>${Number(pr.best_crossing_deg)}&deg;</b></div>
+          <div><span>IN RLOS:</span> <b>${Number(pr.stations_in_los)}/${(pr.stations||[]).length}</b></div>
         </div>
-        <div class="mgrs-line" style="margin-bottom:5px;"><span>MGRS: ${pr.mgrs}</span><button class="copy-mini" onclick="copyText('${pr.mgrs}', this)">Copy</button></div>
+        <div class="mgrs-line" style="margin-bottom:5px;"><span>MGRS: ${escHtml(pr.mgrs)}</span><button class="copy-mini" onclick="copyText(${escJsArg(pr.mgrs)}, this)">Copy</button></div>
         ${rows}`;
     }
 
@@ -1776,7 +1811,7 @@
       const angs = planAnalysis.triangle_angles_deg || [];
       document.getElementById("planAngles").textContent = angs.length ? angs.map(a => `${a}°`).join("/") : "--";
 
-      document.getElementById("planWarnings").innerHTML = (planAnalysis.warnings || []).map(w => `• ${w}`).join("<br/>");
+      document.getElementById("planWarnings").innerHTML = (planAnalysis.warnings || []).map(w => `• ${escHtml(w)}`).join("<br/>");
 
       const uca = planAnalysis.uca_blueprint || {};
       document.getElementById("planUcaBand").textContent = uca.band || "VHF";
@@ -1792,24 +1827,24 @@
       document.getElementById("planSitesList").innerHTML = sites.length ? sites.map((st, idx) => `
         <div style="border-top:1px solid var(--border);padding-top:6px;margin-top:6px;">
           <div class="card-head" style="margin-bottom:3px;">
-            <b style="font-size:11.5px;color:var(--emerald);">${st.callsign} <span class="hop-meta">(${st.station_id})</span></b>
+            <b style="font-size:11.5px;color:var(--emerald);">${escHtml(st.callsign)} <span class="hop-meta">(${escHtml(st.station_id)})</span></b>
             <button class="icon-btn" onclick="removePlanSite(${idx})">&times;</button>
           </div>
           <div class="kv-grid" style="margin-bottom:4px;">
-            <div><span>POS:</span> <b>${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}</b></div>
-            <div><span>RLOS:</span> <b style="color:var(--cyan)">${st.rlos_km} km</b></div>
+            <div><span>POS:</span> <b>${Number(st.lat).toFixed(4)}, ${Number(st.lon).toFixed(4)}</b></div>
+            <div><span>RLOS:</span> <b style="color:var(--cyan)">${Number(st.rlos_km)} km</b></div>
           </div>
           <div style="display:flex;gap:5px;align-items:center;margin-bottom:4px;font-size:10.5px;">
             <span style="color:var(--muted)">Ant H(m):</span>
-            <input type="number" value="${st.antenna_height_m}" min="1" step="1" style="width:52px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'antenna_height_m', parseFloat(this.value)||10)" />
+            <input type="number" value="${Number(st.antenna_height_m)}" min="1" step="1" style="width:52px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'antenna_height_m', parseFloat(this.value)||10)" />
             <select style="width:76px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'mode', this.value)">
               <option value="fixed" ${st.mode === "fixed" ? "selected" : ""}>Fixed</option>
               <option value="mobile" ${st.mode === "mobile" ? "selected" : ""}>Mobile</option>
             </select>
             <span style="color:var(--muted)">&sigma;&deg;:</span>
-            <input type="number" value="${st.bearing_sigma_deg}" min="0.5" max="15" step="0.5" style="width:45px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'bearing_sigma_deg', parseFloat(this.value)||3)" />
+            <input type="number" value="${Number(st.bearing_sigma_deg)}" min="0.5" max="15" step="0.5" style="width:45px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'bearing_sigma_deg', parseFloat(this.value)||3)" />
           </div>
-          <div class="mgrs-line"><span>MGRS: ${st.mgrs}</span><button class="copy-mini" onclick="copyText('${st.mgrs}', this)">Copy</button></div>
+          <div class="mgrs-line"><span>MGRS: ${escHtml(st.mgrs)}</span><button class="copy-mini" onclick="copyText(${escJsArg(st.mgrs)}, this)">Copy</button></div>
         </div>`).join("") : '<div class="empty">Click Auto Triangle or + Add Site on Map.</div>';
 
       renderPlanProbeBox(planAnalysis.probe);
@@ -1931,8 +1966,8 @@
       const data = await resp.json();
       document.getElementById("calResult").innerHTML = (data.stations || []).map(s =>
         s.status === "skipped"
-          ? `${s.callsign}: skipped (${s.reason})`
-          : `${s.callsign}: delta ${s.delta_deg >= 0 ? "+" : ""}${s.delta_deg}&deg; -> offset ${s.new_cal_offset_deg}&deg; [${s.status.toUpperCase()}]`
+          ? `${escHtml(s.callsign)}: skipped (${escHtml(s.reason)})`
+          : `${escHtml(s.callsign)}: delta ${s.delta_deg >= 0 ? "+" : ""}${Number(s.delta_deg)}&deg; -> offset ${Number(s.new_cal_offset_deg)}&deg; [${escHtml(String(s.status || "").toUpperCase())}]`
       ).join("<br/>") || "No stations available.";
     }
 
@@ -2317,7 +2352,9 @@
 
     function connectWS() {
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/ws/dashboard`);
+      const tok = getApiToken();
+      const qs = tok ? `?token=${encodeURIComponent(tok)}` : "";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/dashboard${qs}`);
       ws.onopen = () => document.getElementById("wsDot").classList.remove("offline");
       ws.onmessage = (ev) => renderState(JSON.parse(ev.data));
       ws.onclose = () => { document.getElementById("wsDot").classList.add("offline"); setTimeout(connectWS, 2500); };

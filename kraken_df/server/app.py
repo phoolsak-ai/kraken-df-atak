@@ -7,10 +7,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
+import secrets
+import tempfile
 from typing import Any, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -503,6 +506,40 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.hub = hub
+
+    def _effective_api_token() -> Optional[str]:
+        tok = hub.config.api_token or os.environ.get("KRAKEN_DF_API_TOKEN")
+        return tok.strip() if tok and tok.strip() else None
+
+    def _is_token_valid(candidate: Optional[str]) -> bool:
+        expected = _effective_api_token()
+        if not expected:
+            return True
+        if not candidate:
+            return False
+        return secrets.compare_digest(candidate.strip(), expected)
+
+    def _extract_request_token(headers: Any, query_params: Any) -> Optional[str]:
+        auth = headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        if headers.get("x-api-key"):
+            return str(headers.get("x-api-key")).strip()
+        if query_params.get("token"):
+            return str(query_params.get("token")).strip()
+        return None
+
+    @application.middleware("http")
+    async def api_token_middleware(request: Request, call_next):
+        if _effective_api_token() and request.url.path.startswith("/api/v1/"):
+            if request.url.path != "/api/v1/health":
+                tok = _extract_request_token(request.headers, request.query_params)
+                if not _is_token_valid(tok):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "Unauthorized — provide Bearer token, X-API-Key, or ?token="},
+                    )
+        return await call_next(request)
 
     @application.get("/", response_class=HTMLResponse)
     async def index() -> HTMLResponse:
@@ -1027,19 +1064,31 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
 
     @application.post("/api/v1/tiles/mbtiles")
     async def upload_mbtiles(file: UploadFile = File(...)) -> dict[str, Any]:
-        raw = await file.read()
-        if not raw:
-            raise HTTPException(status_code=400, detail="Empty MBTiles file")
         out_dir = Path(hub.config.tile_cache_dir).parent / "maps"
         out_dir.mkdir(parents=True, exist_ok=True)
         fname = Path(file.filename or "offline.mbtiles").name
         if not fname.lower().endswith(".mbtiles"):
             fname += ".mbtiles"
         dest = out_dir / fname
-        dest.write_bytes(raw)
+        tmp_dest = out_dir / f".{fname}.upload.tmp"
+        total_bytes = 0
         try:
+            with tmp_dest.open("wb") as fh:
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    fh.write(chunk)
+            if total_bytes == 0:
+                tmp_dest.unlink(missing_ok=True)
+                raise HTTPException(status_code=400, detail="Empty MBTiles file")
+            tmp_dest.replace(dest)
             status = hub.tiles.load_mbtiles(dest)
+        except HTTPException:
+            raise
         except Exception as exc:
+            tmp_dest.unlink(missing_ok=True)
             raise HTTPException(status_code=400, detail=f"Invalid MBTiles file: {exc}")
         await hub.broadcast_dashboard_state()
         return status
@@ -1163,18 +1212,40 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
 
     @application.post("/api/v1/planner/srtm")
     async def upload_srtm_file(file: UploadFile = File(...)) -> dict[str, Any]:
-        raw = await file.read()
-        if not raw:
-            raise HTTPException(status_code=400, detail="Empty SRTM file")
+        fname = Path(file.filename or "tile.hgt").name
+        suffix = ".zip" if fname.lower().endswith(".zip") else ".hgt"
+        tmp_path: Optional[Path] = None
+        total_bytes = 0
         try:
-            imported = hub.terrain.import_srtm_upload(file.filename or "tile.hgt", raw)
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+                tmp_path = Path(tf.name)
+                while True:
+                    chunk = await file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    tf.write(chunk)
+            if total_bytes == 0:
+                raise HTTPException(status_code=400, detail="Empty SRTM file")
+            imported = hub.terrain.import_srtm_from_path(fname, tmp_path)
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         return {"imported": imported, "status": hub.terrain.status_dict()}
 
     # --- Station WebSocket (Edge Agents connect here) ---
     @application.websocket("/ws/station/{station_id}")
     async def ws_station(websocket: WebSocket, station_id: str) -> None:
+        if not _is_token_valid(_extract_request_token(websocket.headers, websocket.query_params)):
+            await websocket.close(code=4401)
+            return
         await websocket.accept()
         hub.station_sockets[station_id] = websocket
         hub.tracker.set_station_ws_connected(station_id, True)
@@ -1251,13 +1322,17 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
         except Exception as exc:
             logger.warning("Station WS %s error: %s", station_id, exc)
         finally:
-            hub.station_sockets.pop(station_id, None)
-            hub.tracker.set_station_ws_connected(station_id, False)
+            if hub.station_sockets.get(station_id) is websocket:
+                hub.station_sockets.pop(station_id, None)
+                hub.tracker.set_station_ws_connected(station_id, False)
             await hub.broadcast_dashboard_state()
 
     # --- Dashboard WebSocket (Live tactical map feed) ---
     @application.websocket("/ws/dashboard")
     async def ws_dashboard(websocket: WebSocket) -> None:
+        if not _is_token_valid(_extract_request_token(websocket.headers, websocket.query_params)):
+            await websocket.close(code=4401)
+            return
         await websocket.accept()
         hub.dashboard_sockets.add(websocket)
         try:

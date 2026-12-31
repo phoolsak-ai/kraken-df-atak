@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
+import re
 import time
 from typing import Any, Optional
 import uuid
@@ -15,6 +16,8 @@ import zipfile
 from kraken_df.fusion.geo import ellipse_polygon_wgs84
 from kraken_df.fusion.mgrs import wgs84_to_mgrs
 from kraken_df.models import AlertEvent, StationStatus, TargetTrack
+
+MISSION_ID_RE = re.compile(r"^msn-[0-9A-Za-z_-]{4,64}$")
 
 
 def build_kml_document(
@@ -152,6 +155,32 @@ class MissionManager:
         self._last_frame_mono: float = 0.0
         self._frames: list[dict[str, Any]] = []
         self._in_memory_missions: dict[str, dict[str, Any]] = {}
+        self._summary_cache: dict[str, dict[str, Any]] = {}
+        if self.persist:
+            self._load_summary_cache()
+
+    def _safe_mission_path(self, mission_id: str) -> Optional[Path]:
+        """Validate mission_id format and guarantee resolved path stays inside missions_dir."""
+        if not mission_id or not MISSION_ID_RE.match(mission_id):
+            return None
+        base_dir = self.missions_dir.resolve()
+        candidate = (base_dir / f"{mission_id}.json").resolve()
+        if candidate.parent != base_dir:
+            return None
+        return candidate
+
+    def _load_summary_cache(self) -> None:
+        self._summary_cache.clear()
+        if not self.missions_dir.exists():
+            return
+        for fp in sorted(self.missions_dir.glob("msn-*.json"), reverse=True):
+            try:
+                raw = json.loads(fp.read_text(encoding="utf-8"))
+                mid = str(raw.get("mission_id", ""))
+                if mid and MISSION_ID_RE.match(mid):
+                    self._summary_cache[mid] = {k: v for k, v in raw.items() if k != "frames"}
+            except Exception:
+                continue
 
     def start_recording(self, name: Optional[str] = None) -> dict[str, Any]:
         if self.recording:
@@ -217,45 +246,49 @@ class MissionManager:
             "frames": self._frames,
         }
 
+        summary = {k: v for k, v in mission.items() if k != "frames"}
         self._in_memory_missions[self._active_id] = mission
+        self._summary_cache[self._active_id] = summary
         if self.persist:
-            out_path = self.missions_dir / f"{self._active_id}.json"
-            out_path.write_text(json.dumps(mission, ensure_ascii=False), encoding="utf-8")
+            out_path = self._safe_mission_path(self._active_id)
+            if out_path is not None:
+                tmp_path = out_path.with_suffix(".json.tmp")
+                tmp_path.write_text(json.dumps(mission, ensure_ascii=False), encoding="utf-8")
+                tmp_path.replace(out_path)
 
         self.recording = False
         self._active_id = None
         self._frames = []
-        return {k: v for k, v in mission.items() if k != "frames"}
+        return summary
 
     def list_missions(self) -> list[dict[str, Any]]:
-        summaries: dict[str, dict[str, Any]] = {}
-        if self.persist and self.missions_dir.exists():
-            for fp in sorted(self.missions_dir.glob("msn-*.json"), reverse=True):
-                try:
-                    raw = json.loads(fp.read_text(encoding="utf-8"))
-                    summaries[raw["mission_id"]] = {k: v for k, v in raw.items() if k != "frames"}
-                except Exception:
-                    continue
-        for mid, raw in self._in_memory_missions.items():
-            if mid not in summaries:
-                summaries[mid] = {k: v for k, v in raw.items() if k != "frames"}
-        return sorted(summaries.values(), key=lambda m: m.get("started_at", ""), reverse=True)
+        """Return cached mission summaries without touching disk on every WS broadcast."""
+        return sorted(
+            self._summary_cache.values(),
+            key=lambda m: m.get("started_at", ""),
+            reverse=True,
+        )
 
     def get_mission(self, mission_id: str) -> Optional[dict[str, Any]]:
+        if not mission_id or not MISSION_ID_RE.match(mission_id):
+            return None
         if mission_id in self._in_memory_missions:
             return self._in_memory_missions[mission_id]
         if self.persist:
-            fp = self.missions_dir / f"{mission_id}.json"
-            if fp.exists():
+            fp = self._safe_mission_path(mission_id)
+            if fp is not None and fp.exists():
                 return json.loads(fp.read_text(encoding="utf-8"))
         return None
 
     def delete_mission(self, mission_id: str) -> bool:
-        removed = mission_id in self._in_memory_missions
+        if not mission_id or not MISSION_ID_RE.match(mission_id):
+            return False
+        removed = mission_id in self._in_memory_missions or mission_id in self._summary_cache
         self._in_memory_missions.pop(mission_id, None)
+        self._summary_cache.pop(mission_id, None)
         if self.persist:
-            fp = self.missions_dir / f"{mission_id}.json"
-            if fp.exists():
+            fp = self._safe_mission_path(mission_id)
+            if fp is not None and fp.exists():
                 fp.unlink()
                 removed = True
         return removed

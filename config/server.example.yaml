@@ -1,6 +1,7 @@
 # KrakenSDR 3-Station Central Fusion Server Configuration
 host: "0.0.0.0"
 port: 8080
+api_token: null                    # Optional: set a strong secret (or env KRAKEN_DF_API_TOKEN) if exposed outside VPN
 db_path: "data/kraken_df.db"
 area_state_path: "data/area_config.json"
 missions_dir: "data/missions"
