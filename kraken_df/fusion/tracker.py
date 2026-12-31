@@ -399,14 +399,18 @@ class FusionTracker:
                 nearest_dist = dist
                 nearest_idx = idx
 
-        # If still near an existing vantage point, refine it in-place when confidence is comparable/better
+        # If still within min_spacing of an existing vantage point:
+        # - Only refine in-place when nearly stationary (<= 15 m) so a moving vehicle
+        #   does not drag the anchor point forward along the road.
         if nearest_idx is not None and nearest_dist < min_spacing:
             old_rep, old_base, old_pin = self._vantage_snapshots[nearest_idx]
-            if force_pin or report.confidence >= (old_rep.confidence - 0.6):
+            if force_pin or (nearest_dist <= 15.0 and report.confidence >= (old_rep.confidence - 0.6)):
                 updated_rep = report.model_copy(
                     update={
                         "station_id": old_rep.station_id,
                         "callsign": old_rep.callsign,
+                        "lat": old_rep.lat,
+                        "lon": old_rep.lon,
                         "timestamp": effective_ts,
                     }
                 )

@@ -1,0 +1,27 @@
+# KrakenSDR 3-Station VHF/UHF DF & ATAK Central Fusion Server
+#
+# Quick Start:
+#   cp config/server.example.yaml config/server.yaml
+#   docker compose up -d --build
+#
+# Note on ATAK UDP Multicast (239.2.3.1:6969):
+#   On Linux servers where ATAK tablets are on the same LAN/WiFi, `network_mode: host`
+#   is enabled by default below so UDP multicast packets leave directly on the host NIC.
+#   On macOS/Windows Docker Desktop, comment out `network_mode: host`, uncomment `ports:`,
+#   and use UDP Unicast or TAK Server (mTLS) to reach ATAK.
+
+services:
+  kraken-df-server:
+    build: .
+    container_name: kraken-df-server
+    restart: unless-stopped
+    network_mode: host
+    # ports:
+    #   - "8080:8080"
+    environment:
+      - TZ=Asia/Bangkok
+      - KRAKEN_DF_CONFIG=/app/config/server.yaml
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+      - ./certs:/app/certs

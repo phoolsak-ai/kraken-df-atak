@@ -2,7 +2,9 @@
 
 ระบบดักรับและคำนวณหาพิกัดแหล่งกำเนิดสัญญาณวิทยุย่าน **VHF (136–174 MHz)** และ **UHF (400–470 MHz)** แบบกระจาย **3 สถานี** โดยใช้ **KrakenSDR** เชื่อมต่อกันเข้าสู่เซิร์ฟเวอร์กลาง และส่งผลเป้าหมาย เส้นมุมทิศ (LOB) และวงรีความคลาดเคลื่อน (95% Error Ellipse) แสดงผลแบบเรียลไทม์ใน **ATAK / WinTAK / TAK Server**
 
-> **คู่มือฉบับสมบูรณ์ (ภาษาไทย):** อ่านรายละเอียดการติดตั้งบนเซิร์ฟเวอร์และ Raspberry Pi ทั้ง 3 เครื่อง, ตารางต่อสาย GPS+1PPS, การคาริเบรตมุมเสา, การเชื่อม ATAK/TAK Server และการแก้ปัญหาภาคสนามได้ที่ **[docs/MANUAL_TH.md](docs/MANUAL_TH.md)**
+> **เอกสารประกอบโครงการ (ภาษาไทย):**
+> - **คู่มือติดตั้งและใช้งานภาคสนามฉบับสมบูรณ์:** [docs/MANUAL_TH.md](docs/MANUAL_TH.md)
+> - **เอกสารเสนอโครงการสำหรับผู้บังคับบัญชา (Executive Proposal):** [docs/EXECUTIVE_PROPOSAL_TH.md](docs/EXECUTIVE_PROPOSAL_TH.md)
 
 ---
 
@@ -38,29 +40,44 @@
 
 ### 1. ติดตั้งบนเครื่องเซิร์ฟเวอร์กลาง (Central Server)
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-# รันเซิร์ฟเวอร์กลางพร้อม Web Dashboard ที่พอร์ต 8080
-uvicorn kraken_df.server.app:app --host 0.0.0.0 --port 8080
-```
+* **วิธีที่ A — สคริปต์ติดตั้ง 1 คำสั่ง (Ubuntu/Debian + `systemd` + Chrony อัตโนมัติ):**
+  ```bash
+  sudo bash deploy/install_server.sh
+  ```
+* **วิธีที่ B — Docker Compose:**
+  ```bash
+  cp config/server.example.yaml config/server.yaml
+  docker compose up -d --build
+  ```
+* **วิธีที่ C — รันแบบ Manual (Python venv):**
+  ```bash
+  python3 -m venv .venv && source .venv/bin/activate
+  pip install -r requirements.txt
+  uvicorn kraken_df.server.app:app --host 0.0.0.0 --port 8080
+  ```
 
 เปิดเบราว์เซอร์ไปที่ `http://<SERVER_IP>:8080`
-- สามารถกด **Start 3-Station Sim** เพื่อทดสอบการตัดพิกัด 3 สถานี (2 Fixed + 1 Mobile) และดูแพ็กเก็ต **ATAK CoT XML** ได้ทันทีโดยไม่ต้องต่อฮาร์ดแวร์จริง
-- คลิกบนแผนที่ขณะรัน Simulator เพื่อย้ายตำแหน่งเครื่องส่งจำลองและทดสอบทั้งย่าน VHF (145 MHz) / UHF (433.92 MHz) และการตัดสัญญาณสะท้อน (Multipath)
+- สามารถกด **Start Sim** (3 สถานี) หรือ **Test 1-Kraken Sim** (รถวิ่ง 1 สถานี) เพื่อทดสอบการตัดพิกัดและส่งแพ็กเก็ต **ATAK CoT XML** ได้ทันทีโดยไม่ต้องต่อฮาร์ดแวร์จริง
 
-### 2. ติดตั้งบนสถานี KrakenSDR ทั้ง 3 จุด (Raspberry Pi / Orange Pi / Mini PC)
+### 2. ติดตั้งบนสถานี KrakenSDR (Raspberry Pi / Orange Pi / Mini PC)
+
+* **สคริปต์ติดตั้ง 1 คำสั่ง (ตั้ง `station.yaml` + GPS/Chrony + `systemd` อัตโนมัติ):**
+  ```bash
+  sudo bash deploy/install_pi.sh \
+    --station-id kraken-1 --callsign DF-ALPHA \
+    --server-ip <CENTRAL_SERVER_IP> \
+    --mode fixed --lat 13.7563 --lon 100.5018 \
+    --gps-mode pps --gps-device /dev/ttyAMA0 --pps-gpio 18
+  ```
+
+### 3. เครื่องมือเตรียมความพร้อมภาคสนาม (Offline Map & Pre-Flight Check)
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-edge.txt
+# ดาวน์โหลดแผนที่ออฟไลน์ (.mbtiles) ใช้ได้ทั้ง Web Dashboard และแอป ATAK
+python tools/download_mbtiles.py --preset bangkok --radius-km 15 --min-zoom 10 --max-zoom 14 --source carto-dark
 
-cp config/station.example.yaml station.yaml
-# แก้ไข station_id, callsign, mode (fixed/mobile), พิกัด และ IP ของเซิร์ฟเวอร์กลาง
-python -m kraken_df.edge.agent --config station.yaml
+# ตรวจเช็คความพร้อมทั้งระบบก่อนออกสนาม (Dependencies, Disk, Temp, Chrony/GPS, TAK Certs, MBTiles)
+python tools/preflight_check.py --mode all --server-url http://127.0.0.1:8080
 ```
 
 ---

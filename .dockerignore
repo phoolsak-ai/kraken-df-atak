@@ -1,0 +1,14 @@
+.git/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/
+certs/
+*.mbtiles
+*.pem
+*.key
+*.p12
+*.log
+.DS_Store
