@@ -14,7 +14,10 @@ data/deployment_plan.json
 data/missions/
 data/tiles/
 data/maps/
+data/srtm/
+data/elevation_cache.json
 *.mbtiles
+*.hgt
 *.log
 .DS_Store
 station.yaml

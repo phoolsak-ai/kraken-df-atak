@@ -504,6 +504,29 @@
         </div>
 
         <div class="card">
+          <div class="card-head">
+            <span class="card-title">Terrain Profile &amp; Fresnel LOS (SRTM)</span>
+            <span id="terrainStatusBadge" class="badge stale">NO PROBE</span>
+          </div>
+          <div id="terrainTabs" class="btn-row" style="margin-bottom:6px;"></div>
+          <div id="terrainSvgBox" style="background:#080e14;border:1px solid var(--border);border-radius:6px;padding:4px;min-height:118px;display:flex;align-items:center;justify-content:center;">
+            <span style="font-size:10.5px;color:var(--muted);">Probe a target on the map to inspect mountain obstruction &amp; 1st Fresnel zone.</span>
+          </div>
+          <div id="terrainMetaBox" style="margin-top:6px;"></div>
+          <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:7px;">
+            <div class="form-row">
+              <label style="font-size:10.5px;">Offline SRTM (`.hgt` / `.zip`)</label>
+              <span id="srtmCountBadge" style="font-family:var(--mono);font-size:10px;color:var(--cyan);">0 local tiles</span>
+            </div>
+            <div class="form-row">
+              <input type="file" id="srtmFileInput" accept=".hgt,.zip" style="width:190px;font-size:10.5px;" />
+              <button class="primary" style="padding:3px 8px;font-size:10.5px;" onclick="uploadSrtmFile()">Upload</button>
+            </div>
+            <div id="srtmMsg" style="font-size:10px;font-family:var(--mono);color:var(--emerald);"></div>
+          </div>
+        </div>
+
+        <div class="card">
           <div class="card-head"><span class="card-title">Export Ready-to-Deploy Package</span></div>
           <div class="btn-row">
             <button class="primary" onclick="window.open('/api/v1/planner/export.zip','_blank')">Download station.yaml (.zip)</button>
@@ -1459,6 +1482,9 @@
       return "#ef4444";
     }
 
+    let planTerrainData = null;
+    let selectedTerrainIdx = 0;
+
     async function loadPlannerState() {
       try {
         const r = await fetch("/api/v1/planner?grid_size=22");
@@ -1466,8 +1492,162 @@
         planData = data.plan;
         planAnalysis = data.analysis;
         syncPlannerUI();
+        refreshSrtmStatus();
+        if (planData.probe_lat != null && planData.probe_lon != null) {
+          fetchTerrainProfile(planData.probe_lat, planData.probe_lon);
+        }
         if (planTabActive) renderPlanOverlay();
       } catch (_) {}
+    }
+
+    async function refreshSrtmStatus() {
+      try {
+        const r = await fetch("/api/v1/planner/srtm/status");
+        if (r.ok) {
+          const st = await r.json();
+          const cnt = (st.srtm_tiles || []).length;
+          document.getElementById("srtmCountBadge").textContent = `${cnt} local tiles | ${st.cached_points || 0} cached`;
+        }
+      } catch (_) {}
+    }
+
+    async function uploadSrtmFile() {
+      const inp = document.getElementById("srtmFileInput");
+      if (!inp.files || !inp.files.length) return;
+      const form = new FormData();
+      form.append("file", inp.files[0]);
+      document.getElementById("srtmMsg").textContent = "Uploading SRTM...";
+      const r = await fetch("/api/v1/planner/srtm", { method: "POST", body: form });
+      const data = await r.json();
+      if (!r.ok) {
+        document.getElementById("srtmMsg").style.color = "var(--red)";
+        document.getElementById("srtmMsg").textContent = `Error: ${data.detail}`;
+        return;
+      }
+      document.getElementById("srtmMsg").style.color = "var(--emerald)";
+      document.getElementById("srtmMsg").textContent = `Loaded: ${(data.imported || []).join(", ")}`;
+      refreshSrtmStatus();
+      if (planData && planData.probe_lat != null && planData.probe_lon != null) {
+        fetchTerrainProfile(planData.probe_lat, planData.probe_lon);
+      }
+    }
+
+    async function fetchTerrainProfile(lat, lon) {
+      const badge = document.getElementById("terrainStatusBadge");
+      badge.textContent = "LOADING...";
+      badge.className = "badge vhf";
+      try {
+        const r = await fetch("/api/v1/planner/terrain-profile", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lat, lon, num_samples: 40 }),
+        });
+        if (r.ok) {
+          planTerrainData = await r.json();
+          if (selectedTerrainIdx >= (planTerrainData.stations || []).length) selectedTerrainIdx = 0;
+          renderTerrainProfileCard();
+          if (planTabActive) renderPlanOverlay();
+          if (planTerrainData.srtm_status) {
+            const cnt = (planTerrainData.srtm_status.srtm_tiles || []).length;
+            document.getElementById("srtmCountBadge").textContent = `${cnt} local tiles | ${planTerrainData.srtm_status.cached_points || 0} cached`;
+          }
+        }
+      } catch (_) {
+        badge.textContent = "ERROR";
+        badge.className = "badge confirmed";
+      }
+    }
+
+    function selectTerrainStation(idx) {
+      selectedTerrainIdx = idx;
+      renderTerrainProfileCard();
+    }
+
+    function renderTerrainProfileCard() {
+      const tabsEl = document.getElementById("terrainTabs");
+      const svgBox = document.getElementById("terrainSvgBox");
+      const metaBox = document.getElementById("terrainMetaBox");
+      const badge = document.getElementById("terrainStatusBadge");
+
+      if (!planTerrainData || !planTerrainData.stations || !planTerrainData.stations.length) {
+        tabsEl.innerHTML = "";
+        badge.textContent = "NO PROBE"; badge.className = "badge stale";
+        svgBox.innerHTML = '<span style="font-size:10.5px;color:var(--muted);">Probe a target on the map to inspect mountain obstruction &amp; 1st Fresnel zone.</span>';
+        metaBox.innerHTML = "";
+        return;
+      }
+
+      const sts = planTerrainData.stations;
+      tabsEl.innerHTML = sts.map((s, i) => {
+        const stCol = s.los_status === "CLEAR" ? "var(--emerald)" : (s.los_status === "FRESNEL_PARTIAL" ? "var(--amber)" : "var(--red)");
+        const activeStyle = i === selectedTerrainIdx ? `border-color:${stCol};background:#182636;` : "";
+        return `<button style="padding:3px 7px;font-size:10.5px;${activeStyle}" onclick="selectTerrainStation(${i})"><span style="color:${stCol}">&#9679;</span> ${s.callsign}</button>`;
+      }).join("");
+
+      const cur = sts[selectedTerrainIdx] || sts[0];
+      const stStatus = cur.los_status;
+      badge.textContent = stStatus === "CLEAR" ? "LOS CLEAR" : (stStatus === "FRESNEL_PARTIAL" ? "FRESNEL WARN" : "BLOCKED");
+      badge.className = "badge " + (stStatus === "CLEAR" ? "fixed" : (stStatus === "FRESNEL_PARTIAL" ? "mobile" : "confirmed"));
+
+      const prof = cur.profile || [];
+      if (prof.length >= 2) {
+        const W = 320, H = 128, padL = 32, padR = 10, padT = 12, padB = 20;
+        const innerW = W - padL - padR, innerH = H - padT - padB;
+        const maxD = Math.max(0.01, prof[prof.length - 1].dist_km);
+        let minY = Infinity, maxY = -Infinity;
+        prof.forEach(p => {
+          minY = Math.min(minY, p.eff_terrain_m, p.fresnel_low_m, p.los_m);
+          maxY = Math.max(maxY, p.eff_terrain_m, p.fresnel_high_m, p.los_m);
+        });
+        const spanY = Math.max(20, (maxY - minY) * 1.18);
+        const y0 = minY - spanY * 0.08;
+        const sx = (d) => padL + (d / maxD) * innerW;
+        const sy = (h) => padT + innerH - ((h - y0) / spanY) * innerH;
+
+        const terrPts = prof.map(p => `${sx(p.dist_km).toFixed(1)},${sy(p.eff_terrain_m).toFixed(1)}`).join(" ");
+        const terrPoly = `${sx(0).toFixed(1)},${(padT + innerH).toFixed(1)} ${terrPts} ${sx(maxD).toFixed(1)},${(padT + innerH).toFixed(1)}`;
+        const losLine = prof.map(p => `${sx(p.dist_km).toFixed(1)},${sy(p.los_m).toFixed(1)}`).join(" ");
+        const fresLow = prof.map(p => `${sx(p.dist_km).toFixed(1)},${sy(p.fresnel_low_m).toFixed(1)}`).join(" ");
+        const rayColor = stStatus === "CLEAR" ? "#10b981" : (stStatus === "FRESNEL_PARTIAL" ? "#fbbf24" : "#ef4444");
+
+        let obsMark = "";
+        if (cur.worst_obstacle && stStatus !== "CLEAR") {
+          const ox = sx(cur.worst_obstacle.dist_km);
+          const oy = sy(cur.worst_obstacle.eff_terrain_m);
+          obsMark = `<polygon points="${ox.toFixed(1)},${(oy - 6).toFixed(1)} ${(ox - 4).toFixed(1)},${(oy + 2).toFixed(1)} ${(ox + 4).toFixed(1)},${(oy + 2).toFixed(1)}" fill="#ef4444" stroke="#fff" stroke-width="0.8"/>`;
+        }
+
+        svgBox.innerHTML = `
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + innerH}" stroke="#233244" stroke-width="1"/>
+            <line x1="${padL}" y1="${padT + innerH}" x2="${W - padR}" y2="${padT + innerH}" stroke="#233244" stroke-width="1"/>
+            <polygon points="${terrPoly}" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="1.3"/>
+            <polyline points="${fresLow}" fill="none" stroke="#22d3ee" stroke-width="1" stroke-dasharray="3,3" opacity="0.7"/>
+            <polyline points="${losLine}" fill="none" stroke="${rayColor}" stroke-width="1.8"/>
+            ${obsMark}
+            <circle cx="${sx(0).toFixed(1)}" cy="${sy(prof[0].los_m).toFixed(1)}" r="3" fill="#10b981"/>
+            <circle cx="${sx(maxD).toFixed(1)}" cy="${sy(prof[prof.length - 1].los_m).toFixed(1)}" r="3" fill="#f97316"/>
+            <text x="3" y="${padT + 8}" fill="#8ea3b8" font-family="monospace" font-size="8.5">${Math.round(y0 + spanY)}m</text>
+            <text x="3" y="${padT + innerH}" fill="#8ea3b8" font-family="monospace" font-size="8.5">${Math.round(y0)}m</text>
+            <text x="${padL}" y="${H - 4}" fill="#8ea3b8" font-family="monospace" font-size="8.5">${cur.callsign} (0km)</text>
+            <text x="${W - padR}" y="${H - 4}" text-anchor="end" fill="#f97316" font-family="monospace" font-size="8.5">TGT (${maxD.toFixed(1)}km)</text>
+          </svg>`;
+      }
+
+      const obsHtml = (cur.worst_obstacle && stStatus === "BLOCKED")
+        ? `<div style="margin-top:4px;padding:4px 6px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);border-radius:5px;font-size:10px;color:#fca5a5;">
+             <b>MOUNTAIN BLOCK @ ${cur.worst_obstacle.dist_km} km:</b> Peak ${cur.worst_obstacle.ground_m}m ASL (Clearance ${cur.worst_obstacle.clearance_m}m) &bull; MGRS ${cur.worst_obstacle.mgrs}
+           </div>`
+        : "";
+
+      metaBox.innerHTML = `
+        <div class="kv-grid">
+          <div><span>DEM SRC:</span> <b style="color:var(--cyan)">${cur.elevation_source}</b></div>
+          <div><span>MAX PEAK:</span> <b>${cur.max_terrain_m} m ASL</b></div>
+          <div><span>CLEARANCE:</span> <b style="color:${cur.min_clearance_m < 0 ? "var(--red)" : "var(--emerald)"}">${cur.min_clearance_m} m</b></div>
+          <div><span>1ST FRESNEL:</span> <b>${cur.min_fresnel_pct}%</b></div>
+          <div><span>DIFF LOSS:</span> <b style="color:${cur.diffraction_loss_db > 6 ? "var(--red)" : "var(--amber)"}">-${cur.diffraction_loss_db} dB</b></div>
+          <div><span>EST RX:</span> <b>${cur.rx_terrain_dbm} dBm</b></div>
+        </div>${obsHtml}`;
     }
 
     async function runPlannerAnalyze() {
@@ -1484,6 +1664,9 @@
         planData = data.plan;
         planAnalysis = data.analysis;
         syncPlannerUI();
+        if (planData.probe_lat != null && planData.probe_lon != null) {
+          fetchTerrainProfile(planData.probe_lat, planData.probe_lon);
+        }
         if (planTabActive) renderPlanOverlay();
       }
     }
@@ -1501,6 +1684,9 @@
         planData = data.plan;
         planAnalysis = data.analysis;
         syncPlannerUI();
+        if (planData.probe_lat != null && planData.probe_lon != null) {
+          fetchTerrainProfile(planData.probe_lat, planData.probe_lon);
+        }
         if (planTabActive) renderPlanOverlay();
       }
     }
@@ -1516,6 +1702,7 @@
         if (planAnalysis) planAnalysis.probe = data.probe;
         renderPlanProbeBox(data.probe);
         if (planTabActive) renderPlanOverlay();
+        fetchTerrainProfile(lat, lon);
       }
     }
 
@@ -1692,9 +1879,29 @@
         });
       });
 
-      // 5. Probed Target & Predicted 95% Error Ellipse
+      // 5. Probed Target, Predicted 95% Error Ellipse & Terrain Sightlines / Mountain Blockage Markers
       const pr = planAnalysis.probe;
       if (pr && pr.valid) {
+        if (planTerrainData && planTerrainData.stations) {
+          planTerrainData.stations.forEach(ts => {
+            const lcol = ts.los_status === "CLEAR" ? "#10b981" : (ts.los_status === "FRESNEL_PARTIAL" ? "#fbbf24" : "#ef4444");
+            L.polyline([[ts.station_lat, ts.station_lon], [pr.lat, pr.lon]], {
+              color: lcol, weight: 2.2, opacity: 0.85,
+              dashArray: ts.los_status === "CLEAR" ? null : "6,5",
+            }).bindTooltip(`${ts.callsign} -> TGT: ${ts.los_status} (Diff -${ts.diffraction_loss_db}dB, RX ${ts.rx_terrain_dbm}dBm)`).addTo(layerPlan);
+            if (ts.los_status === "BLOCKED" && ts.worst_obstacle) {
+              const ob = ts.worst_obstacle;
+              const obIcon = L.divIcon({
+                className: "",
+                html: `<div style="color:#ef4444;font-weight:900;font-size:14px;text-shadow:0 0 4px #000;">&#9650;</div>`,
+                iconSize: [14, 14], iconAnchor: [7, 10],
+              });
+              L.marker([ob.lat, ob.lon], { icon: obIcon })
+                .bindTooltip(`BLOCKED (${ts.callsign}): Peak ${ob.ground_m}m ASL (${ob.clearance_m}m clearance, -${ts.diffraction_loss_db}dB)`)
+                .addTo(layerPlan);
+            }
+          });
+        }
         const ellPts = ellipseCoords(pr.lat, pr.lon, pr.semi_major_m, pr.semi_minor_m, pr.angle_deg);
         L.polygon(ellPts, { color: "#f97316", weight: 2, fillColor: "#f97316", fillOpacity: 0.22 }).addTo(layerPlan);
         L.circleMarker([pr.lat, pr.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#f97316", fillOpacity: 0.95 })

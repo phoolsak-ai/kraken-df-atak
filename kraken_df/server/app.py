@@ -31,6 +31,7 @@ from kraken_df.fusion.planner import (
     build_deployment_station_bundle_zip,
     evaluate_point_geometry,
 )
+from kraken_df.fusion.terrain import TerrainElevationProvider, compute_station_terrain_profile
 from kraken_df.fusion.tracker import FusionTracker
 from kraken_df.models import (
     AlertChannelConfig,
@@ -141,6 +142,12 @@ class PlannerProbeRequest(BaseModel):
     lon: float
 
 
+class PlannerTerrainProfileRequest(BaseModel):
+    lat: float
+    lon: float
+    num_samples: int = 40
+
+
 class HubState:
     """Central runtime state coordinating stations, fusion tracker, ATAK, scanner, alerts, missions, and tiles."""
 
@@ -169,6 +176,11 @@ class HubState:
             mbtiles_path=self.config.offline_mbtiles_path,
             cache_dir=self.config.tile_cache_dir,
             allow_online_fetch=True,
+        )
+        self.terrain = TerrainElevationProvider(
+            srtm_dir=self.config.srtm_dir,
+            cache_path=self.config.elevation_cache_path,
+            allow_online=True,
         )
 
         self.active_freq_mhz: float = (
@@ -279,6 +291,7 @@ class HubState:
         await self.atak.close()
         await self.alerts.close()
         await self.tiles.close()
+        await self.terrain.close()
         self.store.close()
 
     async def _scanner_tune(self, cmd: StationTuneCommand) -> dict[str, Any]:
@@ -1101,6 +1114,63 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
             media_type="application/vnd.google-earth.kmz",
             headers={"Content-Disposition": 'attachment; filename="kraken_df_deployment_plan.kmz"'},
         )
+
+    @application.post("/api/v1/planner/terrain-profile")
+    async def get_planner_terrain_profile(req: PlannerTerrainProfileRequest) -> dict[str, Any]:
+        plan = hub.deployment_plan
+        tasks = [
+            compute_station_terrain_profile(
+                provider=hub.terrain,
+                station_lat=st.lat,
+                station_lon=st.lon,
+                rx_height_m=st.antenna_height_m,
+                target_lat=req.lat,
+                target_lon=req.lon,
+                tx_height_m=plan.tx_height_m,
+                freq_mhz=plan.freq_mhz,
+                tx_power_dbm=plan.tx_power_dbm,
+                num_samples=req.num_samples,
+            )
+            for st in plan.stations
+        ]
+        raw_profiles = await asyncio.gather(*tasks) if tasks else []
+        station_profiles = []
+        for st, prof in zip(plan.stations, raw_profiles):
+            station_profiles.append(
+                {
+                    "station_id": st.station_id,
+                    "callsign": st.callsign,
+                    "station_lat": st.lat,
+                    "station_lon": st.lon,
+                    "antenna_height_m": st.antenna_height_m,
+                    **prof,
+                }
+            )
+        return {
+            "target_lat": round(req.lat, 6),
+            "target_lon": round(req.lon, 6),
+            "target_mgrs": wgs84_to_mgrs(req.lat, req.lon),
+            "clear_count": sum(1 for s in station_profiles if s["los_status"] == "CLEAR"),
+            "partial_count": sum(1 for s in station_profiles if s["los_status"] == "FRESNEL_PARTIAL"),
+            "blocked_count": sum(1 for s in station_profiles if s["los_status"] == "BLOCKED"),
+            "stations": station_profiles,
+            "srtm_status": hub.terrain.status_dict(),
+        }
+
+    @application.get("/api/v1/planner/srtm/status")
+    async def get_srtm_status() -> dict[str, Any]:
+        return hub.terrain.status_dict()
+
+    @application.post("/api/v1/planner/srtm")
+    async def upload_srtm_file(file: UploadFile = File(...)) -> dict[str, Any]:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty SRTM file")
+        try:
+            imported = hub.terrain.import_srtm_upload(file.filename or "tile.hgt", raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"imported": imported, "status": hub.terrain.status_dict()}
 
     # --- Station WebSocket (Edge Agents connect here) ---
     @application.websocket("/ws/station/{station_id}")

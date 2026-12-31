@@ -565,6 +565,8 @@ class ServerAppConfig(BaseModel):
     missions_dir: str = "data/missions"
     offline_mbtiles_path: Optional[str] = None
     tile_cache_dir: str = "data/tiles"
+    srtm_dir: str = "data/srtm"
+    elevation_cache_path: str = "data/elevation_cache.json"
     area: AreaConfig = Field(default_factory=AreaConfig)
     fusion: FusionConfig = Field(default_factory=FusionConfig)
     atak: AtakTransportConfig = Field(default_factory=AtakTransportConfig)

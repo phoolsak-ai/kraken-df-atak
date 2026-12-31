@@ -6,6 +6,8 @@ area_state_path: "data/area_config.json"
 missions_dir: "data/missions"
 tile_cache_dir: "data/tiles"
 offline_mbtiles_path: null         # Optional: e.g. "data/maps/thailand.mbtiles" for 100% offline map tiles
+srtm_dir: "data/srtm"              # Optional: drop NASA SRTM .hgt files (e.g. N13E100.hgt) for offline terrain LOS
+elevation_cache_path: "data/elevation_cache.json"
 
 # Default operating area (can also be edited & saved persistently from Web Dashboard -> Setup tab)
 area:
