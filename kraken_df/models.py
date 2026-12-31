@@ -551,6 +551,7 @@ class DeploymentPlan(BaseModel):
     tx_power_dbm: float = Field(default=37.0, ge=0.0, le=60.0)
     server_host: str = "100.64.0.10"
     server_port: int = 8080
+    pi_username: str = "krakenrf"
     stations: list[PlannedStation] = Field(default_factory=list)
     probe_lat: Optional[float] = None
     probe_lon: Optional[float] = None

@@ -104,20 +104,24 @@ def wgs84_to_mgrs(lat: float, lon: float, precision: int = 5, spaced: bool = Tru
     precision = max(1, min(5, precision))
     zone, band, easting, northing = wgs84_to_utm(lat, lon)
 
+    # Use floored integer meters consistently so 100 km square letter and remainder never disagree at boundaries
+    e_int = max(100000, int(math.floor(easting)))
+    n_int = max(0, int(math.floor(northing)))
+
     # 100 km column letter (sets repeat every 3 UTM zones)
     set_mod = (zone - 1) % 3
     col_set = (SET1_COL_LETTERS, SET2_COL_LETTERS, SET3_COL_LETTERS)[set_mod]
-    col_idx = int(math.floor(easting / 100000.0)) - 1
+    col_idx = (e_int // 100000) - 1
     col_idx = max(0, min(len(col_set) - 1, col_idx))
     col_letter = col_set[col_idx]
 
     # 100 km row letter (even zones offset by +5 letters)
     row_offset = 5 if (zone % 2 == 0) else 0
-    row_idx = (int(math.floor(northing / 100000.0)) + row_offset) % 20
+    row_idx = ((n_int // 100000) + row_offset) % 20
     row_letter = ROW_LETTERS[row_idx]
 
-    e_rem = int(math.floor(easting % 100000.0))
-    n_rem = int(math.floor(northing % 100000.0))
+    e_rem = e_int % 100000
+    n_rem = n_int % 100000
     div = 10 ** (5 - precision)
     e_str = f"{e_rem // div:0{precision}d}"
     n_str = f"{n_rem // div:0{precision}d}"

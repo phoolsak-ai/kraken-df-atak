@@ -1122,9 +1122,10 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
             baseline_km=req.baseline_km if req else None,
             antenna_height_m=req.antenna_height_m if req else 10.0,
         )
-        # Preserve server_host / server_port from existing plan
+        # Preserve server_host / server_port / pi_username from existing plan
         plan.server_host = hub.deployment_plan.server_host
         plan.server_port = hub.deployment_plan.server_port
+        plan.pi_username = hub.deployment_plan.pi_username
         hub.save_deployment_plan(plan)
         return {
             "plan": plan.model_dump(mode="json"),

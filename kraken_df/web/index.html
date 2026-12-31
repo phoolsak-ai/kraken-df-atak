@@ -455,8 +455,11 @@
               <input type="number" id="planTxH" step="0.5" value="1.5" style="width:65px" title="Target transmitter height (m)" onchange="runPlannerAnalyze()" />
             </div>
           </div>
-          <div class="form-row"><label>Central Server IP</label>
-            <input type="text" id="planServerHost" value="100.64.0.10" style="width:135px" onchange="runPlannerAnalyze()" />
+          <div class="form-row"><label>Server IP / Pi User</label>
+            <div style="display:flex;gap:5px;">
+              <input type="text" id="planServerHost" value="100.64.0.10" style="width:95px" onchange="runPlannerAnalyze()" />
+              <input type="text" id="planPiUser" value="krakenrf" style="width:65px" title="Raspberry Pi Linux username (e.g. krakenrf, pi, ubuntu)" onchange="runPlannerAnalyze()" />
+            </div>
           </div>
           <div class="form-row">
             <label><input type="checkbox" id="planShowGrid" checked onchange="renderPlanOverlay()" /> CEP/GDOP Grid</label>
@@ -1690,6 +1693,7 @@
       planData.freq_mhz = parseFloat(document.getElementById("planFreq").value) || 145.0;
       planData.tx_height_m = parseFloat(document.getElementById("planTxH").value) || 1.5;
       planData.server_host = document.getElementById("planServerHost").value.trim() || "100.64.0.10";
+      planData.pi_username = document.getElementById("planPiUser").value.trim() || "krakenrf";
       const r = await fetch("/api/v1/planner/analyze?grid_size=22", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(planData),
@@ -1798,6 +1802,7 @@
       document.getElementById("planFreq").value = Number(planData.freq_mhz).toFixed(3);
       document.getElementById("planTxH").value = planData.tx_height_m;
       document.getElementById("planServerHost").value = planData.server_host || "100.64.0.10";
+      document.getElementById("planPiUser").value = planData.pi_username || "krakenrf";
 
       const grade = planAnalysis.grade || "INCOMPLETE";
       const gb = document.getElementById("planGradeBadge");

@@ -453,6 +453,7 @@ def build_deployment_station_bundle_zip(plan: DeploymentPlan) -> bytes:
     ]
 
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        pi_user = (plan.pi_username or "krakenrf").strip() or "krakenrf"
         for st_info, st in zip(analysis["stations"], plan.stations):
             cfg_dict = {
                 "station_id": st.station_id,
@@ -469,7 +470,7 @@ def build_deployment_station_bundle_zip(plan: DeploymentPlan) -> bytes:
                 "gpsd_host": "127.0.0.1",
                 "gpsd_port": 2947,
                 "kraken_doa_url": "http://127.0.0.1:8081/DOA_value.html",
-                "kraken_settings_path": "/home/krakenrf/krakensdr_doa/krakensdr_doa/_share/settings.json",
+                "kraken_settings_path": f"/home/{pi_user}/krakensdr_doa/krakensdr_doa/_share/settings.json",
                 "server_ws_url": f"ws://{plan.server_host}:{plan.server_port}/ws/station/{st.station_id}",
                 "server_http_url": f"http://{plan.server_host}:{plan.server_port}/api/v1/bearings",
                 "poll_interval_sec": 0.5,
@@ -492,7 +493,7 @@ def build_deployment_station_bundle_zip(plan: DeploymentPlan) -> bytes:
             install_lines.append(f"# --- {st.callsign} ({st.station_id}) ---")
             install_lines.append(
                 f"sudo bash deploy/install_pi.sh --station-id {st.station_id} --callsign {st.callsign} "
-                f"--server-ip {plan.server_host} --server-port {plan.server_port} "
+                f"--server-ip {plan.server_host} --server-port {plan.server_port} --user {pi_user} "
                 f"--mode {st.mode.value} --lat {st.lat:.6f} --lon {st.lon:.6f} --gps-mode pps"
             )
             install_lines.append("")

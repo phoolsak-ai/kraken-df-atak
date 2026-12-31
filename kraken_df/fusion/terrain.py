@@ -20,7 +20,7 @@ import zipfile
 
 import httpx
 
-from kraken_df.fusion.geo import haversine_m, initial_bearing_deg
+from kraken_df.fusion.geo import destination_point, haversine_m, initial_bearing_deg
 from kraken_df.fusion.mgrs import wgs84_to_mgrs
 
 logger = logging.getLogger("kraken_df.terrain")
@@ -113,15 +113,20 @@ def knife_edge_diffraction_loss_db(nu: float) -> float:
 def sample_path_points(
     lat1: float, lon1: float, lat2: float, lon2: float, num_samples: int = 40
 ) -> list[tuple[float, float, float]]:
-    """Sample (lat, lon, dist_m) along the path between station and target."""
+    """Sample (lat, lon, dist_m) along the great-circle path between station and target."""
     n = max(8, min(120, num_samples))
     total_m = haversine_m(lat1, lon1, lat2, lon2)
+    az_deg = initial_bearing_deg(lat1, lon1, lat2, lon2) if total_m > 0.1 else 0.0
     pts: list[tuple[float, float, float]] = []
     for i in range(n):
-        f = i / (n - 1)
-        lat = lat1 + (lat2 - lat1) * f
-        lon = lon1 + (lon2 - lon1) * f
-        pts.append((round(lat, 6), round(lon, 6), total_m * f))
+        if i == 0:
+            pts.append((round(lat1, 6), round(lon1, 6), 0.0))
+        elif i == n - 1:
+            pts.append((round(lat2, 6), round(lon2, 6), total_m))
+        else:
+            d_m = total_m * (i / (n - 1))
+            lat, lon = destination_point(lat1, lon1, az_deg, d_m)
+            pts.append((round(lat, 6), round(lon, 6), d_m))
     return pts
 
 

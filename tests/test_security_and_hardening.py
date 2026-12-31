@@ -336,3 +336,44 @@ def test_ws_station_reconnect_does_not_evict_new_socket(tmp_path: Path) -> None:
             ws_new.__exit__(None, None, None)
         assert "kraken-1" not in app.state.hub.station_sockets
 
+
+def test_low_severity_mgrs_boundary_pi_username_and_geodesic_sampling() -> None:
+    import io
+    import zipfile
+    import yaml
+
+    from kraken_df.fusion.mgrs import wgs84_to_mgrs
+    from kraken_df.fusion.planner import build_deployment_station_bundle_zip
+    from kraken_df.fusion.terrain import sample_path_points
+    from kraken_df.models import DeploymentPlan, PlannedStation
+
+    # 1. MGRS consistency at 100 km grid boundary vicinity
+    m1 = wgs84_to_mgrs(13.7563, 100.5018, precision=5)
+    assert len(m1.split()) == 4 and len(m1.split()[2]) == 5 and len(m1.split()[3]) == 5
+
+    # 2. Custom pi_username flows into exported station.yaml and install_commands.sh
+    plan = DeploymentPlan(
+        plan_name="Custom Pi User Test",
+        freq_mhz=145.0,
+        server_host="100.64.0.55",
+        pi_username="pi",
+        stations=[
+            PlannedStation(station_id="kraken-1", callsign="DF-1", lat=13.80, lon=100.50),
+            PlannedStation(station_id="kraken-2", callsign="DF-2", lat=13.72, lon=100.55),
+        ],
+    )
+    zbytes = build_deployment_station_bundle_zip(plan)
+    with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+        s1 = yaml.safe_load(zf.read("kraken-1_station.yaml").decode("utf-8"))
+        assert s1["kraken_settings_path"] == "/home/pi/krakensdr_doa/krakensdr_doa/_share/settings.json"
+        sh = zf.read("install_commands.sh").decode("utf-8")
+        assert "--user pi" in sh
+
+    # 3. Geodesic path sampling endpoints match exactly and distances are strictly monotonic
+    pts = sample_path_points(13.7563, 100.5018, 18.7883, 98.9853, num_samples=25)
+    assert len(pts) == 25
+    assert pts[0][0] == 13.7563 and pts[0][1] == 100.5018 and pts[0][2] == 0.0
+    assert pts[-1][0] == 18.7883 and pts[-1][1] == 98.9853
+    assert all(pts[i][2] < pts[i + 1][2] for i in range(len(pts) - 1))
+
+
