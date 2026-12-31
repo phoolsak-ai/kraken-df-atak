@@ -24,12 +24,20 @@ from kraken_df.config import THAILAND_AREA_PRESETS, load_server_config, save_are
 from kraken_df.fusion.geo import initial_bearing_deg, wrap_angle_180
 from kraken_df.fusion.heatmap import compute_likelihood_heatmap
 from kraken_df.fusion.mgrs import wgs84_to_mgrs
+from kraken_df.fusion.planner import (
+    analyze_deployment_plan,
+    build_default_triangle_plan,
+    build_deployment_kmz,
+    build_deployment_station_bundle_zip,
+    evaluate_point_geometry,
+)
 from kraken_df.fusion.tracker import FusionTracker
 from kraken_df.models import (
     AlertChannelConfig,
     AreaConfig,
     AtakTransportConfig,
     BearingReport,
+    DeploymentPlan,
     FusionConfig,
     ScannerConfig,
     ServerAppConfig,
@@ -120,6 +128,19 @@ class MissionStartRequest(BaseModel):
     name: Optional[str] = None
 
 
+class PlannerAutoTriangleRequest(BaseModel):
+    center_lat: Optional[float] = None
+    center_lon: Optional[float] = None
+    baseline_km: Optional[float] = None
+    freq_mhz: float = 145.000
+    antenna_height_m: float = 10.0
+
+
+class PlannerProbeRequest(BaseModel):
+    lat: float
+    lon: float
+
+
 class HubState:
     """Central runtime state coordinating stations, fusion tracker, ATAK, scanner, alerts, missions, and tiles."""
 
@@ -128,6 +149,7 @@ class HubState:
         self.area: AreaConfig = self.config.area
         self.tracker = FusionTracker(self.config.fusion)
         self.last_datapackage_info: Optional[dict[str, Any]] = None
+        self.deployment_plan: DeploymentPlan = self._load_deployment_plan()
 
         # Auto-extract ATAK Data Package (.zip / .p12) on startup if configured in server.yaml
         self._autoload_startup_datapackage()
@@ -167,6 +189,26 @@ class HubState:
             on_state_change=self.broadcast_dashboard_state,
         )
         self._maintenance_task: Optional[asyncio.Task[None]] = None
+
+    def _load_deployment_plan(self) -> DeploymentPlan:
+        p = Path(self.config.plan_state_path)
+        if p.exists():
+            try:
+                return DeploymentPlan(**json.loads(p.read_text(encoding="utf-8")))
+            except Exception as exc:
+                logger.warning("Failed loading saved deployment plan %s: %s", p, exc)
+        return build_default_triangle_plan(self.area)
+
+    def save_deployment_plan(self, plan: DeploymentPlan) -> DeploymentPlan:
+        self.deployment_plan = plan
+        if self.config.db_path != ":memory:":
+            try:
+                p = Path(self.config.plan_state_path)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps(plan.model_dump(mode="json"), indent=2, ensure_ascii=False), encoding="utf-8")
+            except Exception as exc:
+                logger.warning("Failed saving deployment plan: %s", exc)
+        return plan
 
     def _autoload_startup_datapackage(self) -> None:
         dp_path_str = self.config.atak.tak_server_data_package
@@ -988,6 +1030,77 @@ def create_app(config: Optional[ServerAppConfig] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=f"Invalid MBTiles file: {exc}")
         await hub.broadcast_dashboard_state()
         return status
+
+    # --- Pre-Field Site Deployment Planner ---
+    @application.get("/api/v1/planner")
+    async def get_planner_state(grid_size: int = 24) -> dict[str, Any]:
+        return {
+            "plan": hub.deployment_plan.model_dump(mode="json"),
+            "analysis": analyze_deployment_plan(hub.deployment_plan, grid_size=grid_size),
+        }
+
+    @application.post("/api/v1/planner/analyze")
+    async def analyze_planner(plan: DeploymentPlan, grid_size: int = 24) -> dict[str, Any]:
+        hub.save_deployment_plan(plan)
+        return {
+            "plan": plan.model_dump(mode="json"),
+            "analysis": analyze_deployment_plan(plan, grid_size=grid_size),
+        }
+
+    @application.post("/api/v1/planner/auto-triangle")
+    async def auto_triangle_plan(req: Optional[PlannerAutoTriangleRequest] = None) -> dict[str, Any]:
+        area_ref = hub.area
+        if req and req.center_lat is not None and req.center_lon is not None:
+            area_ref = hub.area.model_copy(
+                update={"center_lat": req.center_lat, "center_lon": req.center_lon}
+            )
+        plan = build_default_triangle_plan(
+            area=area_ref,
+            freq_mhz=req.freq_mhz if req else hub.active_freq_mhz,
+            baseline_km=req.baseline_km if req else None,
+            antenna_height_m=req.antenna_height_m if req else 10.0,
+        )
+        # Preserve server_host / server_port from existing plan
+        plan.server_host = hub.deployment_plan.server_host
+        plan.server_port = hub.deployment_plan.server_port
+        hub.save_deployment_plan(plan)
+        return {
+            "plan": plan.model_dump(mode="json"),
+            "analysis": analyze_deployment_plan(plan, grid_size=24),
+        }
+
+    @application.post("/api/v1/planner/probe")
+    async def probe_planner_point(req: PlannerProbeRequest) -> dict[str, Any]:
+        hub.deployment_plan.probe_lat = round(req.lat, 6)
+        hub.deployment_plan.probe_lon = round(req.lon, 6)
+        hub.save_deployment_plan(hub.deployment_plan)
+        res = evaluate_point_geometry(
+            stations=hub.deployment_plan.stations,
+            target_lat=req.lat,
+            target_lon=req.lon,
+            freq_mhz=hub.deployment_plan.freq_mhz,
+            tx_height_m=hub.deployment_plan.tx_height_m,
+            tx_power_dbm=hub.deployment_plan.tx_power_dbm,
+        )
+        return {"probe": res}
+
+    @application.get("/api/v1/planner/export.zip")
+    async def export_planner_station_bundle() -> Response:
+        zip_bytes = build_deployment_station_bundle_zip(hub.deployment_plan)
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="kraken_df_deployment_bundle.zip"'},
+        )
+
+    @application.get("/api/v1/planner/export.kmz")
+    async def export_planner_kmz() -> Response:
+        kmz_bytes = build_deployment_kmz(hub.deployment_plan)
+        return Response(
+            content=kmz_bytes,
+            media_type="application/vnd.google-earth.kmz",
+            headers={"Content-Disposition": 'attachment; filename="kraken_df_deployment_plan.kmz"'},
+        )
 
     # --- Station WebSocket (Edge Agents connect here) ---
     @application.websocket("/ws/station/{station_id}")

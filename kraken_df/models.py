@@ -529,11 +529,39 @@ class AlertEvent(BaseModel):
     message: str
 
 
+class PlannedStation(BaseModel):
+    """Candidate DF station site in the Pre-Deployment Site Planner."""
+
+    station_id: str
+    callsign: str
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    antenna_height_m: float = Field(default=10.0, ge=0.5, le=500.0)
+    mode: StationMode = StationMode.FIXED
+    bearing_sigma_deg: float = Field(default=3.0, ge=0.5, le=20.0)
+    notes: str = ""
+
+
+class DeploymentPlan(BaseModel):
+    """Complete pre-field RF DF deployment plan (sites, target band, antenna heights, probe point)."""
+
+    plan_name: str = "Field Deployment Plan"
+    freq_mhz: float = Field(default=145.000, gt=24.0, lt=1766.0)
+    tx_height_m: float = Field(default=1.5, ge=0.5, le=500.0)
+    tx_power_dbm: float = Field(default=37.0, ge=0.0, le=60.0)
+    server_host: str = "100.64.0.10"
+    server_port: int = 8080
+    stations: list[PlannedStation] = Field(default_factory=list)
+    probe_lat: Optional[float] = None
+    probe_lon: Optional[float] = None
+
+
 class ServerAppConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8080
     db_path: str = "data/kraken_df.db"
     area_state_path: str = "data/area_config.json"
+    plan_state_path: str = "data/deployment_plan.json"
     missions_dir: str = "data/missions"
     offline_mbtiles_path: Optional[str] = None
     tile_cache_dir: str = "data/tiles"

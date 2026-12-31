@@ -160,7 +160,7 @@
     }
     .tabs {
       display: grid;
-      grid-template-columns: repeat(6, 1fr);
+      grid-template-columns: repeat(7, 1fr);
       border-bottom: 1px solid var(--border);
       background: var(--bg);
     }
@@ -384,6 +384,7 @@
     <aside>
       <div class="tabs">
         <div class="tab active" onclick="switchTab('ops', this)">Ops</div>
+        <div class="tab" onclick="switchTab('plan', this)">Plan</div>
         <div class="tab" onclick="switchTab('scan', this)">Scan</div>
         <div class="tab" onclick="switchTab('alerts', this)">Alerts</div>
         <div class="tab" onclick="switchTab('mission', this)">Mission</div>
@@ -431,6 +432,82 @@
             <button class="primary" onclick="pinVantagePoint()" title="Manually lock current bearing as a vantage point">Pin Point</button>
             <button onclick="clearVantagePoints()">Clear Pts</button>
             <button id="soloSimBtn" class="warn" onclick="startSoloDriveSim()">Test 1-Kraken Sim</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 1.5: Pre-Field Site Deployment Planner -->
+      <div id="tab-plan" class="tab-body">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Site Deployment Planner</span>
+            <span id="planGradeBadge" class="badge vhf">--</span>
+          </div>
+          <div style="font-size:10.5px;color:var(--muted);margin-bottom:6px;line-height:1.35;">
+            Drag green pins on map to design 3-station layout &amp; inspect 2D CEP/GDOP before field deployment.
+          </div>
+          <div class="form-row"><label>Target Freq (MHz)</label>
+            <input type="number" id="planFreq" step="0.001" value="145.000" style="width:110px" onchange="runPlannerAnalyze()" />
+          </div>
+          <div class="form-row"><label>Baseline / TX H (km / m)</label>
+            <div style="display:flex;gap:5px;">
+              <input type="number" id="planBaseline" step="0.5" value="10.0" style="width:65px" title="Triangle baseline km" />
+              <input type="number" id="planTxH" step="0.5" value="1.5" style="width:65px" title="Target transmitter height (m)" onchange="runPlannerAnalyze()" />
+            </div>
+          </div>
+          <div class="form-row"><label>Central Server IP</label>
+            <input type="text" id="planServerHost" value="100.64.0.10" style="width:135px" onchange="runPlannerAnalyze()" />
+          </div>
+          <div class="form-row">
+            <label><input type="checkbox" id="planShowGrid" checked onchange="renderPlanOverlay()" /> CEP/GDOP Grid</label>
+            <label><input type="checkbox" id="planShowRlos" checked onchange="renderPlanOverlay()" /> RLOS Rings</label>
+          </div>
+          <div class="btn-row">
+            <button class="primary" onclick="autoTriangleAtMapCenter()">Auto Triangle</button>
+            <button id="planAddBtn" class="success" onclick="togglePlanAddSite()">+ Add Site</button>
+            <button id="planProbeBtn" class="warn" onclick="togglePlanProbe()">Probe Target</button>
+          </div>
+          <div class="kv-grid" style="margin-top:8px;">
+            <div><span>CENTER CEP:</span> <b id="planCenterCep">--</b></div>
+            <div><span>GDOP:</span> <b id="planCenterGdop">--</b></div>
+            <div><span>SWEET &lt;500m:</span> <b id="planSweetPct">--</b></div>
+            <div><span>ANGLES:</span> <b id="planAngles">--</b></div>
+          </div>
+          <div id="planWarnings" style="margin-top:6px;font-size:10.5px;color:var(--amber);line-height:1.4;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">UCA 5-Antenna Array Blueprint</span>
+            <span id="planUcaBand" class="badge vhf">VHF</span>
+          </div>
+          <div class="kv-grid">
+            <div><span>WAVELENGTH:</span> <b id="planLambda">--</b></div>
+            <div><span>ADJ SPACING:</span> <b id="planAdjSp">--</b></div>
+            <div><span>UCA RADIUS:</span> <b id="planUcaRad">--</b></div>
+            <div><span>UCA DIAMETER:</span> <b id="planUcaDia">--</b></div>
+            <div style="grid-column:span 2;"><span>SAFE FREQ RANGE:</span> <b id="planSafeBand" style="color:var(--emerald)">--</b></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Planned DF Stations</span>
+            <span id="planSiteCount" style="font-family:var(--mono);font-size:10.5px;color:var(--cyan);">0 sites</span>
+          </div>
+          <div id="planSitesList"><div class="empty">Click Auto Triangle or + Add Site on Map.</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">What-If Target Probe</span></div>
+          <div id="planProbeBox"><div class="empty">Click "Probe Target" then click anywhere on the map to predict 95% Error Ellipse &amp; signal link.</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span class="card-title">Export Ready-to-Deploy Package</span></div>
+          <div class="btn-row">
+            <button class="primary" onclick="window.open('/api/v1/planner/export.zip','_blank')">Download station.yaml (.zip)</button>
+            <button class="success" onclick="window.open('/api/v1/planner/export.kmz','_blank')">Export ATAK Plan (.kmz)</button>
           </div>
         </div>
       </div>
@@ -765,8 +842,12 @@
     const layerSimTruth = L.layerGroup().addTo(map);
     const layerDraw = L.layerGroup().addTo(map);
     const layerVantage = L.layerGroup().addTo(map);
+    const layerPlan = L.layerGroup().addTo(map);
 
     let appState = null;
+    let planData = null;
+    let planAnalysis = null;
+    let planTabActive = false;
     let atakFormInitialized = false;
     let scannerFormInitialized = false;
     let areaFormInitialized = false;
@@ -778,7 +859,7 @@
     let lastHeatmapFetch = 0;
     let lastAlertIdSeen = null;
 
-    // Map pick modes: null | "calibrate" | "geofence"
+    // Map pick modes: null | "calibrate" | "geofence" | "plan_add" | "plan_probe"
     let mapPickMode = null;
     let gfDraftPts = [];
 
@@ -793,6 +874,17 @@
       document.querySelectorAll(".tab-body").forEach(b => b.classList.remove("active"));
       el.classList.add("active");
       document.getElementById("tab-" + name).classList.add("active");
+      planTabActive = (name === "plan");
+      if (planTabActive) {
+        if (!planData) loadPlannerState();
+        else renderPlanOverlay();
+      } else {
+        layerPlan.clearLayers();
+        if (mapPickMode === "plan_add" || mapPickMode === "plan_probe") {
+          mapPickMode = null;
+          updateHudMapHint();
+        }
+      }
     }
 
     function destPoint(lat, lon, brgDeg, distM) {
@@ -1280,7 +1372,7 @@
       }).join("") : '<div class="empty">Waiting for 2+ intersecting station bearings...</div>';
     }
 
-    // --- Map Click Handler (Calibration Pick / Geofence Draw / Simulator Emitter Move) ---
+    // --- Map Click Handler (Calibration Pick / Geofence Draw / Deployment Planner / Simulator Emitter Move) ---
     function updateHudMapHint() {
       const el = document.getElementById("hudMapMode");
       if (mapPickMode === "calibrate") {
@@ -1288,6 +1380,12 @@
         el.style.display = "block";
       } else if (mapPickMode === "geofence") {
         el.textContent = `GEOFENCE: Click map to add polygon vertices (${gfDraftPts.length} pts)`;
+        el.style.display = "block";
+      } else if (mapPickMode === "plan_add") {
+        el.textContent = "PLANNER: Click map to place a new DF station site";
+        el.style.display = "block";
+      } else if (mapPickMode === "plan_probe") {
+        el.textContent = "PLANNER PROBE: Click anywhere on map to predict 95% CEP & RLOS";
         el.style.display = "block";
       } else {
         el.style.display = "none";
@@ -1319,6 +1417,31 @@
         return;
       }
 
+      if (mapPickMode === "plan_add") {
+        if (!planData) await loadPlannerState();
+        const idx = (planData.stations || []).length + 1;
+        const names = ["DF-ALPHA", "DF-BRAVO", "DF-CHARLIE", "DF-DELTA", "DF-ECHO", "DF-FOXTROT"];
+        planData.stations.push({
+          station_id: `kraken-${idx}`,
+          callsign: names[idx - 1] || `DF-${idx}`,
+          lat, lon,
+          antenna_height_m: 10.0,
+          mode: "fixed",
+          bearing_sigma_deg: 3.0,
+          notes: "",
+        });
+        mapPickMode = null;
+        document.getElementById("planAddBtn").textContent = "+ Add Site";
+        updateHudMapHint();
+        await runPlannerAnalyze();
+        return;
+      }
+
+      if (mapPickMode === "plan_probe") {
+        await probePlanPoint(lat, lon);
+        return;
+      }
+
       if (!replayMission && appState?.simulator?.running && !appState.simulator.multi_emitter_mode) {
         const e = { ...appState.simulator.emitter, lat, lon };
         await fetch("/api/v1/simulator/emitter", {
@@ -1326,6 +1449,258 @@
         });
       }
     });
+
+    // --- Pre-Field Site Deployment Planner Functions ---
+    function cepColor(cepM) {
+      if (cepM <= 250) return "#10b981";
+      if (cepM <= 500) return "#22d3ee";
+      if (cepM <= 1000) return "#fbbf24";
+      if (cepM <= 2000) return "#f97316";
+      return "#ef4444";
+    }
+
+    async function loadPlannerState() {
+      try {
+        const r = await fetch("/api/v1/planner?grid_size=22");
+        const data = await r.json();
+        planData = data.plan;
+        planAnalysis = data.analysis;
+        syncPlannerUI();
+        if (planTabActive) renderPlanOverlay();
+      } catch (_) {}
+    }
+
+    async function runPlannerAnalyze() {
+      if (!planData) return;
+      planData.freq_mhz = parseFloat(document.getElementById("planFreq").value) || 145.0;
+      planData.tx_height_m = parseFloat(document.getElementById("planTxH").value) || 1.5;
+      planData.server_host = document.getElementById("planServerHost").value.trim() || "100.64.0.10";
+      const r = await fetch("/api/v1/planner/analyze?grid_size=22", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(planData),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        planData = data.plan;
+        planAnalysis = data.analysis;
+        syncPlannerUI();
+        if (planTabActive) renderPlanOverlay();
+      }
+    }
+
+    async function autoTriangleAtMapCenter() {
+      const c = map.getCenter();
+      const bl = parseFloat(document.getElementById("planBaseline").value) || 10.0;
+      const freq = parseFloat(document.getElementById("planFreq").value) || 145.0;
+      const r = await fetch("/api/v1/planner/auto-triangle", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ center_lat: c.lat, center_lon: c.lng, baseline_km: bl, freq_mhz: freq, antenna_height_m: 10.0 }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        planData = data.plan;
+        planAnalysis = data.analysis;
+        syncPlannerUI();
+        if (planTabActive) renderPlanOverlay();
+      }
+    }
+
+    async function probePlanPoint(lat, lon) {
+      const r = await fetch("/api/v1/planner/probe", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lat, lon }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (planData) { planData.probe_lat = lat; planData.probe_lon = lon; }
+        if (planAnalysis) planAnalysis.probe = data.probe;
+        renderPlanProbeBox(data.probe);
+        if (planTabActive) renderPlanOverlay();
+      }
+    }
+
+    function togglePlanAddSite() {
+      mapPickMode = (mapPickMode === "plan_add") ? null : "plan_add";
+      document.getElementById("planAddBtn").textContent = mapPickMode === "plan_add" ? "Cancel Add" : "+ Add Site";
+      document.getElementById("planProbeBtn").textContent = "Probe Target";
+      updateHudMapHint();
+    }
+
+    function togglePlanProbe() {
+      mapPickMode = (mapPickMode === "plan_probe") ? null : "plan_probe";
+      document.getElementById("planProbeBtn").textContent = mapPickMode === "plan_probe" ? "Stop Probe" : "Probe Target";
+      document.getElementById("planAddBtn").textContent = "+ Add Site";
+      updateHudMapHint();
+    }
+
+    async function updatePlanSiteField(idx, field, val) {
+      if (!planData || !planData.stations[idx]) return;
+      planData.stations[idx][field] = val;
+      await runPlannerAnalyze();
+    }
+
+    async function removePlanSite(idx) {
+      if (!planData) return;
+      planData.stations.splice(idx, 1);
+      await runPlannerAnalyze();
+    }
+
+    function renderPlanProbeBox(pr) {
+      const box = document.getElementById("planProbeBox");
+      if (!pr) {
+        box.innerHTML = '<div class="empty">Click "Probe Target" then click anywhere on the map to predict 95% Error Ellipse &amp; signal link.</div>';
+        return;
+      }
+      if (!pr.valid) {
+        box.innerHTML = `<div style="color:var(--red);font-size:11px;">${pr.reason || "Invalid geometry"}</div>`;
+        return;
+      }
+      const rows = (pr.stations || []).map(s => `
+        <div class="list-item" style="font-size:10.5px;">
+          <b>${s.callsign}</b>
+          <span class="hop-meta">${s.distance_km}km @ ${s.azimuth_deg}&deg; | ${s.est_rx_dbm}dBm | <b style="color:${s.in_los ? "var(--emerald)" : "var(--red)"}">${s.in_los ? "LOS OK" : "NO LOS"}</b></span>
+        </div>`).join("");
+      box.innerHTML = `
+        <div class="kv-grid" style="margin-bottom:4px;">
+          <div><span>95% CEP:</span> <b style="color:${cepColor(pr.cep_m)}">&plusmn;${pr.cep_m.toFixed(0)} m</b></div>
+          <div><span>GDOP:</span> <b>${pr.gdop}</b></div>
+          <div><span>CROSSING:</span> <b>${pr.best_crossing_deg}&deg;</b></div>
+          <div><span>IN RLOS:</span> <b>${pr.stations_in_los}/${(pr.stations||[]).length}</b></div>
+        </div>
+        <div class="mgrs-line" style="margin-bottom:5px;"><span>MGRS: ${pr.mgrs}</span><button class="copy-mini" onclick="copyText('${pr.mgrs}', this)">Copy</button></div>
+        ${rows}`;
+    }
+
+    function syncPlannerUI() {
+      if (!planData || !planAnalysis) return;
+      document.getElementById("planFreq").value = Number(planData.freq_mhz).toFixed(3);
+      document.getElementById("planTxH").value = planData.tx_height_m;
+      document.getElementById("planServerHost").value = planData.server_host || "100.64.0.10";
+
+      const grade = planAnalysis.grade || "INCOMPLETE";
+      const gb = document.getElementById("planGradeBadge");
+      gb.textContent = grade;
+      gb.className = "badge " + (grade === "EXCELLENT" ? "fixed" : (grade === "GOOD" ? "vhf" : (grade === "FAIR" ? "mobile" : "confirmed")));
+
+      const s = planAnalysis.summary || {};
+      document.getElementById("planCenterCep").textContent = s.center_cep_m != null ? `±${Math.round(s.center_cep_m)} m` : "--";
+      document.getElementById("planCenterGdop").textContent = s.center_gdop != null ? s.center_gdop : "--";
+      document.getElementById("planSweetPct").textContent = s.sweet_spot_500m_pct != null ? `${s.sweet_spot_500m_pct}%` : "--";
+      const angs = planAnalysis.triangle_angles_deg || [];
+      document.getElementById("planAngles").textContent = angs.length ? angs.map(a => `${a}°`).join("/") : "--";
+
+      document.getElementById("planWarnings").innerHTML = (planAnalysis.warnings || []).map(w => `• ${w}`).join("<br/>");
+
+      const uca = planAnalysis.uca_blueprint || {};
+      document.getElementById("planUcaBand").textContent = uca.band || "VHF";
+      document.getElementById("planUcaBand").className = "badge " + ((uca.band || "vhf").toLowerCase() === "uhf" ? "uhf" : "vhf");
+      document.getElementById("planLambda").textContent = uca.wavelength_m ? `${uca.wavelength_m} m` : "--";
+      document.getElementById("planAdjSp").textContent = uca.adj_spacing_cm ? `${uca.adj_spacing_cm} cm` : "--";
+      document.getElementById("planUcaRad").textContent = uca.uca_radius_cm ? `${uca.uca_radius_cm} cm` : "--";
+      document.getElementById("planUcaDia").textContent = uca.uca_diameter_cm ? `${uca.uca_diameter_cm} cm` : "--";
+      document.getElementById("planSafeBand").textContent = uca.safe_freq_min_mhz ? `${uca.safe_freq_min_mhz} – ${uca.safe_freq_max_mhz} MHz` : "--";
+
+      const sites = planAnalysis.stations || [];
+      document.getElementById("planSiteCount").textContent = `${sites.length} sites`;
+      document.getElementById("planSitesList").innerHTML = sites.length ? sites.map((st, idx) => `
+        <div style="border-top:1px solid var(--border);padding-top:6px;margin-top:6px;">
+          <div class="card-head" style="margin-bottom:3px;">
+            <b style="font-size:11.5px;color:var(--emerald);">${st.callsign} <span class="hop-meta">(${st.station_id})</span></b>
+            <button class="icon-btn" onclick="removePlanSite(${idx})">&times;</button>
+          </div>
+          <div class="kv-grid" style="margin-bottom:4px;">
+            <div><span>POS:</span> <b>${st.lat.toFixed(4)}, ${st.lon.toFixed(4)}</b></div>
+            <div><span>RLOS:</span> <b style="color:var(--cyan)">${st.rlos_km} km</b></div>
+          </div>
+          <div style="display:flex;gap:5px;align-items:center;margin-bottom:4px;font-size:10.5px;">
+            <span style="color:var(--muted)">Ant H(m):</span>
+            <input type="number" value="${st.antenna_height_m}" min="1" step="1" style="width:52px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'antenna_height_m', parseFloat(this.value)||10)" />
+            <select style="width:76px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'mode', this.value)">
+              <option value="fixed" ${st.mode === "fixed" ? "selected" : ""}>Fixed</option>
+              <option value="mobile" ${st.mode === "mobile" ? "selected" : ""}>Mobile</option>
+            </select>
+            <span style="color:var(--muted)">&sigma;&deg;:</span>
+            <input type="number" value="${st.bearing_sigma_deg}" min="0.5" max="15" step="0.5" style="width:45px;padding:2px 4px;" onchange="updatePlanSiteField(${idx}, 'bearing_sigma_deg', parseFloat(this.value)||3)" />
+          </div>
+          <div class="mgrs-line"><span>MGRS: ${st.mgrs}</span><button class="copy-mini" onclick="copyText('${st.mgrs}', this)">Copy</button></div>
+        </div>`).join("") : '<div class="empty">Click Auto Triangle or + Add Site on Map.</div>';
+
+      renderPlanProbeBox(planAnalysis.probe);
+    }
+
+    function renderPlanOverlay() {
+      layerPlan.clearLayers();
+      if (!planTabActive || !planAnalysis) return;
+
+      const showGrid = document.getElementById("planShowGrid").checked;
+      const showRlos = document.getElementById("planShowRlos").checked;
+
+      // 1. 2D CEP/GDOP Coverage Grid
+      if (showGrid && planAnalysis.coverage_grid && planAnalysis.coverage_grid.length) {
+        const rad = Math.max(120, planAnalysis.cell_radius_m || 400);
+        planAnalysis.coverage_grid.forEach(([lat, lon, cepM, gdop, losCnt]) => {
+          L.circle([lat, lon], {
+            radius: rad,
+            stroke: false,
+            fillColor: cepColor(cepM),
+            fillOpacity: losCnt >= 2 ? 0.22 : 0.08,
+            interactive: false,
+          }).addTo(layerPlan);
+        });
+      }
+
+      // 2. Radio Horizon (RLOS) circles
+      const sites = planAnalysis.stations || [];
+      if (showRlos) {
+        sites.forEach(st => {
+          L.circle([st.lat, st.lon], {
+            radius: (st.rlos_km || 15) * 1000,
+            color: "#22d3ee", weight: 1.2, dashArray: "6,6",
+            fillColor: "#22d3ee", fillOpacity: 0.03, interactive: false,
+          }).addTo(layerPlan);
+        });
+      }
+
+      // 3. Baseline Triangle Polylines
+      (planAnalysis.baselines || []).forEach(bl => {
+        const a = sites.find(s => s.station_id === bl.from_id);
+        const b = sites.find(s => s.station_id === bl.to_id);
+        if (a && b) {
+          L.polyline([[a.lat, a.lon], [b.lat, b.lon]], {
+            color: "#fde047", weight: 2, dashArray: "5,5", opacity: 0.85,
+          }).bindTooltip(`${bl.from_callsign} ↔ ${bl.to_callsign}: ${bl.distance_km} km`).addTo(layerPlan);
+        }
+      });
+
+      // 4. Draggable Planned Station Markers
+      sites.forEach((st, idx) => {
+        const icon = L.divIcon({
+          className: "",
+          html: `<div style="background:#10b981;color:#041019;font-weight:800;font-family:monospace;font-size:10px;padding:2px 6px;border-radius:10px;border:2px solid #fff;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.6);">${st.callsign}</div>`,
+          iconSize: [74, 22], iconAnchor: [37, 11],
+        });
+        const m = L.marker([st.lat, st.lon], { draggable: true, icon })
+          .bindTooltip(`Drag to move ${st.callsign} (H=${st.antenna_height_m}m, RLOS=${st.rlos_km}km)`)
+          .addTo(layerPlan);
+        m.on("dragend", async (ev) => {
+          const ll = ev.target.getLatLng();
+          if (planData && planData.stations[idx]) {
+            planData.stations[idx].lat = Number(ll.lat.toFixed(6));
+            planData.stations[idx].lon = Number(ll.lng.toFixed(6));
+            await runPlannerAnalyze();
+          }
+        });
+      });
+
+      // 5. Probed Target & Predicted 95% Error Ellipse
+      const pr = planAnalysis.probe;
+      if (pr && pr.valid) {
+        const ellPts = ellipseCoords(pr.lat, pr.lon, pr.semi_major_m, pr.semi_minor_m, pr.angle_deg);
+        L.polygon(ellPts, { color: "#f97316", weight: 2, fillColor: "#f97316", fillOpacity: 0.22 }).addTo(layerPlan);
+        L.circleMarker([pr.lat, pr.lon], { radius: 6, color: "#fff", weight: 2, fillColor: "#f97316", fillOpacity: 0.95 })
+          .bindTooltip(`PROBE: ±${pr.cep_m.toFixed(0)}m CEP | GDOP ${pr.gdop} | ${pr.mgrs}`).addTo(layerPlan);
+      }
+    }
 
     // --- Calibration Wizard ---
     function toggleCalPick() {

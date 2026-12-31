@@ -10,6 +10,7 @@ build/
 data/*.db
 data/*.db-journal
 data/area_config.json
+data/deployment_plan.json
 data/missions/
 data/tiles/
 data/maps/
